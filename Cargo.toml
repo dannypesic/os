@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "kernel",
+    "shared",
+    # user programs get added here e.g. "user/init"
+]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
