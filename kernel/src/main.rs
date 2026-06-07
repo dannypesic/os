@@ -29,5 +29,16 @@ pub extern "C" fn rust_main() -> ! {
 /// It currently loops forever. In the future, will print errors.
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
+    println!("  _  _______ ____  _   _ _____ _       ____   _    _   _ ___ ____   _ ");
+    println!(" | |/ / ____|  _ \\| \\ | | ____| |     |  _ \\ / \\  | \\ | |_ _/ ___| | |");
+    println!(" | ' /|  _| | |_) |  \\| |  _| | |     | |_) / _ \\ |  \\| || | |     | |");
+    println!(" | . \\| |___|  _ <| |\\  | |___| |___  |  __/ ___ \\| |\\  || | |___  |_|");
+    println!(" |_|\\_\\_____|_| \\_\\_| \\_|_____|_____| |_| /_/   \\_\\_| \\_|___\\____| (_)");
+    println!("                                                                      ");
+    println!("panicked: {}", _info.message());
+
+    if let Some(location) = _info.location() {
+        println!("fatal error occurred in {} at line {}", location.file(), location.line());
+    }
     loop {}
 }
