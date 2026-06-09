@@ -3,6 +3,9 @@ ENTRY(_entry)          /* execution starts in entry.S */
 
 SECTIONS
 {
+  /* Drop DWARF unwind tables to keep instructions clean. */
+  /DISCARD/ : { *(.eh_frame) *(.eh_frame_hdr) }
+
   . = 0x80000000;      /* QEMU boots kernel into this address, so immediately start executing instructions. */
 
   /* Ensures that instructions are placed at the very beginning where QEMU starts reading. */

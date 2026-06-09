@@ -1,7 +1,9 @@
 #![no_std]
 #![no_main]
 
-mod io;
+pub mod io;
+pub mod riscv;
+pub mod start;
 
 use crate::io::print::_print;
 
@@ -15,7 +17,7 @@ global_asm!(include_str!("entry.S"));
 /// `#[no_mangle]` keeps name as exactly `main` and `extern "C"` gives
 ///  it an assembly-callable convention. Returns `!` (never) since the kernel doesn't return.
 #[no_mangle]
-pub extern "C" fn rust_main() -> ! {
+pub extern "C" fn main() -> ! {
     println!("Hello, world!");
     println!("My toolchain works!");
 
@@ -25,8 +27,6 @@ pub extern "C" fn rust_main() -> ! {
 }
 
 /// Since project is `no_std`, custom panic handler is required.
-///
-/// It currently loops forever. In the future, will print errors.
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     println!("  _  _______ ____  _   _ _____ _       ____   _    _   _ ___ ____   _ ");
@@ -38,7 +38,7 @@ fn panic(_info: &PanicInfo) -> ! {
     println!("panicked: {}", _info.message());
 
     if let Some(location) = _info.location() {
-        println!("fatal error occurred in {} at line {}", location.file(), location.line());
+        println!("fatal error occurred in {} at line {} of kernel src", location.file(), location.line());
     }
     loop {}
 }
