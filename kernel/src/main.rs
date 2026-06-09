@@ -1,9 +1,8 @@
 #![no_std]
 #![no_main]
-
+pub mod arch;
+pub mod boot;
 pub mod io;
-pub mod riscv;
-pub mod start;
 
 use crate::io::print::_print;
 
@@ -11,7 +10,7 @@ use core::arch::global_asm;
 use core::panic::PanicInfo;
 
 // All Assembly files are added here to be included into the build.
-global_asm!(include_str!("entry.S"));
+global_asm!(include_str!("boot/entry.S"));
 
 /// The initial Rust code called from entry.S, handling the kernel.
 /// `#[no_mangle]` keeps name as exactly `main` and `extern "C"` gives

@@ -1,5 +1,5 @@
 use core::arch::asm;
-use crate::riscv::{
+use crate::arch::riscv::{
     r_mstatus,
     w_mstatus,
     w_mepc,
