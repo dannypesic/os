@@ -23,6 +23,62 @@ pub fn w_mstatus(val: usize) {
 }
 
 #[inline]
+pub fn r_sstatus() -> usize {
+    let val: usize;
+    unsafe {
+        asm!(
+        "csrr {}, sstatus",
+        out(reg) val,
+        );
+    }
+    val
+}
+
+#[inline]
+pub fn w_sstatus(val: usize) {
+    unsafe {
+        asm!(
+        "csrw sstatus, {}",
+        in(reg) val,
+        );
+    }
+}
+
+#[inline]
+pub fn r_sepc() -> usize {
+    let val: usize;
+    unsafe {
+        asm!(
+        "csrr {}, sepc",
+        out(reg) val,
+        );
+    }
+    val
+}
+
+#[inline]
+pub fn w_sepc(val: usize) {
+    unsafe {
+        asm!(
+        "csrw sepc, {}",
+        in(reg) val,
+        );
+    }
+}
+
+#[inline]
+pub fn r_scause() -> usize {
+    let val: usize;
+    unsafe {
+        asm!(
+        "csrr {}, scause",
+        out(reg) val,
+        );
+    }
+    val
+}
+
+#[inline]
 pub fn w_mepc(addr: usize) {
     unsafe {
         asm!(
@@ -136,4 +192,31 @@ pub fn w_tp(val: usize) {
         in(reg) val,
         );
     }
+}
+
+#[inline]
+pub fn w_stvec(val: usize) {
+    unsafe {
+        asm!(
+        "csrw stvec, {}",
+        in(reg) val,
+        );
+    }
+}
+
+const SSTATUS_SIE: usize = 1 << 1; // Supervisor Interrupt Enable
+#[inline]
+pub fn intr_get() -> bool {
+    let x: usize = r_sstatus();
+     (x & SSTATUS_SIE) != 0
+}
+
+#[inline]
+pub fn intr_on() {
+    w_sstatus(r_sstatus() | SSTATUS_SIE);
+}
+
+#[inline]
+pub fn intr_off() {
+    w_sstatus(r_sstatus() & !SSTATUS_SIE);
 }
