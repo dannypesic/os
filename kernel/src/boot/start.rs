@@ -1,18 +1,6 @@
 use core::arch::asm;
-use crate::arch::riscv::{
-    r_mstatus,
-    w_mstatus,
-    w_mepc,
-    w_satp,
-    w_pmpaddr0,
-    w_pmpcfg0,
-    w_medeleg,
-    w_mideleg,
-    w_sie,
-    r_sie,
-    r_mhartid,
-    w_tp,
-};
+use crate::arch::riscv::{r_mstatus, w_mstatus, w_mepc, w_satp, w_pmpaddr0, w_pmpcfg0, w_medeleg, w_mideleg, w_sie, r_sie, r_mhartid, w_tp, r_menvcfg, w_menvcfg, w_stimecmp, r_time, r_mcounteren, w_mcounteren};
+use crate::boot::TIMER_INTR_RATE;
 
 /// Early boot sequence. Grants permissions from `M` to `S` then jumps to `main()`.
 #[no_mangle]
@@ -40,8 +28,12 @@ pub extern "C" fn start() -> ! {
     // physical memory protection config: give S all physical memory
     w_pmpaddr0(0x3fffffffffffff);
     w_pmpcfg0(0xf);
+    
 
-    // LATER: ask for timer interrupts
+    // enable timer interrupts
+    w_menvcfg(r_menvcfg() | (1 << 63));     // enable stimecmp
+    w_mcounteren(r_mcounteren() | 2);       // allow S to use stimecmp and time
+    w_stimecmp(r_time() + TIMER_INTR_RATE); // create first timer interrupt
 
     let id: usize = r_mhartid();
     w_tp(id);       // store hart id in tp

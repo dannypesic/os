@@ -9,7 +9,7 @@ use crate::io::print::_print;
 
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
-use crate::arch::riscv::{intr_get, intr_on};
+use crate::arch::riscv::{intr_on};
 
 // All Assembly files are added here to be included into the build.
 global_asm!(include_str!("boot/entry.S"));
@@ -22,10 +22,6 @@ global_asm!(include_str!("trap/kernelvec.S"));
 #[unsafe(no_mangle)]
 pub extern "C" fn main() -> ! {
     intr_on();
-    match intr_get() {
-        true => {println!("on");},
-        false => {println!("off");}
-    }
     trap::kerneltrap::trapinithart();
     println!("Hello, world!");
     println!("My toolchain works!");

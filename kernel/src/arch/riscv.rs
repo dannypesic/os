@@ -195,6 +195,71 @@ pub fn w_tp(val: usize) {
 }
 
 #[inline]
+pub fn r_menvcfg() -> usize {
+    let x: usize;
+    unsafe {
+        asm!(
+        "csrr {}, menvcfg",
+        out(reg) x,
+        );
+    }
+    x
+}
+
+#[inline]
+pub fn w_menvcfg(val: usize) {
+    unsafe {
+        asm!(
+        "csrw menvcfg, {}",
+        in(reg) val,
+        );
+    }
+}
+
+#[inline]
+pub fn r_mcounteren() -> usize {
+    let x: usize;
+    unsafe {
+        asm!(
+        "csrr {}, mcounteren",
+        out(reg) x,
+        );
+    }
+    x
+}
+#[inline]
+pub fn w_mcounteren(val: usize) {
+    unsafe {
+        asm!(
+        "csrw mcounteren, {}",
+        in(reg) val,
+        );
+    }
+}
+
+#[inline]
+pub fn w_stimecmp(val: usize) {
+    unsafe {
+        asm!(
+        "csrw stimecmp, {}",
+        in(reg) val,
+        );
+    }
+}
+
+#[inline]
+pub fn r_time() -> usize {
+    let x: usize;
+    unsafe {
+        asm!(
+        "csrr {}, time",
+        out(reg) x,
+        );
+    }
+    x
+}
+
+#[inline]
 pub fn w_stvec(val: usize) {
     unsafe {
         asm!(
