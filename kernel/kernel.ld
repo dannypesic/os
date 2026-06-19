@@ -26,15 +26,9 @@ SECTIONS
     *(.data .data.*)
   }
 
-  /* Kernel stack is intialized in `bss` (zeroed data)*/
   .bss : {
     *(.sbss .sbss.*)
     *(.bss .bss.*)
-
-    . = ALIGN(16);
-    _stack_bottom = .;
-    . += 0x4000;            /* 16 KiB of kernel stack */
-    _stack_top = .;
   }
 
   PROVIDE(end = .);

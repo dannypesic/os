@@ -4,12 +4,13 @@ pub mod arch;
 pub mod boot;
 pub mod io;
 pub mod trap;
+pub mod process;
 
 use crate::io::print::_print;
 
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
-use crate::arch::riscv::{intr_on};
+use crate::arch::riscv::{intr_on, r_tp};
 
 // All Assembly files are added here to be included into the build.
 global_asm!(include_str!("boot/entry.S"));
@@ -27,6 +28,12 @@ pub extern "C" fn main() -> ! {
     println!("My toolchain works!");
     unsafe { asm!("ecall"); }
     println!("I'm back home!");
+
+    println!("im {}!", r_tp());
+    println!("im finna ecall again");
+    unsafe { asm!("ecall"); }
+    println!("I'm back home!");
+
 
     loop {
         unsafe { asm!("wfi") };

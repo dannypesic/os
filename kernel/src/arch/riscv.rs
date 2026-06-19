@@ -185,6 +185,18 @@ pub fn r_mhartid() -> usize {
 }
 
 #[inline]
+pub fn r_tp() -> usize {
+    let val: usize;
+    unsafe {
+        asm!(
+        "mv {}, tp",
+        out(reg) val,
+        );
+    }
+    val
+}
+
+#[inline]
 pub fn w_tp(val: usize) {
     unsafe {
         asm!(

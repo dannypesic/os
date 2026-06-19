@@ -15,11 +15,9 @@ pub fn trapinithart() {
 #[unsafe(no_mangle)]
 pub extern "C" fn kerneltrap() {
     let scause: usize = r_scause();
-    println!("Trap occured!");
 
     match trap_cause(scause) {
         KInterruptType::Timer => {
-            println!("Timer Interrupt!");
         }
         KInterruptType::Device => {
             println!("Device Interrupt!");
