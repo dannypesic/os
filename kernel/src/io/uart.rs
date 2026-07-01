@@ -1,14 +1,11 @@
 //! A minimal driver for the QEMU `virt` machine's 16550A UART (serial port).
 
-use core::cell::UnsafeCell;
 use core::fmt;
-use crate::process::spinlock::Spinlock;
+use crate::process::spinlock::{SpinCell};
 
-/// Wrapper for UART I/O. Use `UartWriter` to write over UART.
-pub struct Uart { pub lock: UnsafeCell<Spinlock> }
+pub struct Uart;
 
-static UART: Uart = Uart {lock: UnsafeCell::new(Spinlock::new()) };
-
+pub static UART: SpinCell<Uart> = SpinCell::new(Uart);
 
 const UART0: usize = 0x1000_0000;
 
@@ -22,10 +19,6 @@ fn reg(offset: usize) -> *mut u8 {
 }
 
 impl Uart {
-    fn get_lock(&self) -> *mut Spinlock {
-        self.lock.get()
-    }
-
     fn putchar(&self, c: u8) {
         unsafe {
             // Wait for the previous byte to drain so we don't overwrite it.
@@ -33,30 +26,13 @@ impl Uart {
             core::ptr::write_volatile(reg(THR), c);
         }
     }
-    fn write_str(&self, s: &str) -> fmt::Result {
+}
+
+impl fmt::Write for Uart {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
         for b in s.bytes() {
             self.putchar(b);
         }
         Ok(())
-    }
-}
-
-// Safe because Uart is a Spinlock wrapper, so interior mutability is permissible
-unsafe impl Sync for Uart {}
-
-/// API for writing over UART.
-pub struct UartWriter;
-
-impl UartWriter {
-    pub fn acquire() {
-        unsafe { (*UART.get_lock()).acquire() }
-    }
-    pub fn release() {
-        unsafe { (*UART.get_lock()).release() }
-    }
-}
-impl fmt::Write for UartWriter {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        UART.write_str(s)
     }
 }

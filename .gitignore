@@ -4,3 +4,5 @@ plans.md
 *.o
 *.bin
 journal.md
+.DS_Store
+*/.DS_Store

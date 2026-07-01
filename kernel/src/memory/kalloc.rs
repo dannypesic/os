@@ -1,0 +1,74 @@
+use crate::memory::{end, MEM_END, PAGE_SIZE};
+use crate::process::spinlock::{SpinCell};
+
+#[derive(Clone)]
+struct RunPage {
+    next: *mut RunPage
+}
+
+struct KernelMemory {
+    next: *mut RunPage,
+    free_pages: usize
+}
+
+static KERNEL_MEMORY: SpinCell<KernelMemory> = SpinCell::new(
+    KernelMemory {
+        next: 0 as *mut RunPage,
+        free_pages: 0
+    }
+);
+
+pub fn init_mem_pages() {
+    unsafe {
+        let mut page_ptr: *mut u8 = core::ptr::addr_of!(end) as *mut u8;
+
+        // round up to nearest page
+        if (page_ptr as usize) % PAGE_SIZE != 0 {
+            page_ptr = page_ptr.add(PAGE_SIZE - ((page_ptr as usize) % PAGE_SIZE));
+        }
+
+        loop {
+            if (page_ptr as usize) <= (MEM_END - PAGE_SIZE) {
+                free_page(page_ptr);
+                page_ptr = page_ptr.add(PAGE_SIZE);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+pub fn free_page(phys_addr: *const u8) {
+    unsafe {
+        if (
+            phys_addr as usize % PAGE_SIZE != 0) ||
+            (phys_addr < core::ptr::addr_of!(end) ||
+                phys_addr as usize >= MEM_END
+            ) {
+            panic!("invalid page address used for free_page()");
+        }
+
+        let mut kernel_mem = KERNEL_MEMORY.get();
+
+        let r = phys_addr as *mut RunPage;
+        (*r).next = kernel_mem.next;
+        kernel_mem.next = r;
+        kernel_mem.free_pages += 1;
+    }
+
+}
+
+pub fn alloc_page() -> *const u8 {
+    unsafe {
+        let mut kernel_mem = KERNEL_MEMORY.get();
+        let ret = kernel_mem.next.clone();
+        kernel_mem.next = (*kernel_mem.next).next;
+        kernel_mem.free_pages -= 1;
+
+        ret as *const u8
+    }
+}
+
+pub fn get_free_pages() -> usize {
+    KERNEL_MEMORY.get().free_pages
+}

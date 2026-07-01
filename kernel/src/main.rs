@@ -5,12 +5,15 @@ pub mod boot;
 pub mod io;
 pub mod trap;
 pub mod process;
+pub mod memory;
 
 use crate::io::print::_print;
 
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 use crate::arch::riscv::{intr_on, r_tp};
+use crate::memory::kalloc::{alloc_page, free_page, get_free_pages, init_mem_pages};
+use crate::process::spinlock::SpinCell;
 
 // All Assembly files are added here to be included into the build.
 global_asm!(include_str!("boot/entry.S"));
@@ -22,27 +25,41 @@ global_asm!(include_str!("trap/kernelvec.S"));
 ///  it an assembly-callable convention. Returns `!` (never) since the kernel doesn't return.
 #[unsafe(no_mangle)]
 pub extern "C" fn main() -> ! {
-    intr_on();
-    trap::kerneltrap::trapinithart();
+
+    static MAIN_STARTED: SpinCell<bool> = SpinCell::new(false);
+
+    if r_tp() == 0 {
+
+        init_mem_pages();
+        trap::kerneltrap::trapinithart();
+        println!("pages before: {}", get_free_pages());
+        let x = alloc_page();
+
+        println!("pages during: {}", get_free_pages());
+        free_page(x);
+        println!("pages after: {}", get_free_pages());
+        *MAIN_STARTED.get() = true;
+    } else {
+        loop {
+            if *MAIN_STARTED.get() == true { break; }
+        }
+        trap::kerneltrap::trapinithart();
+    }
+
     println!("Hello, world!");
-    println!("My toolchain works!");
     unsafe { asm!("ecall"); }
     println!("I'm back home!");
-
-    println!("im {}!", r_tp());
-    println!("im finna ecall again");
-    unsafe { asm!("ecall"); }
-    println!("I'm back home!");
-
 
     loop {
         unsafe { asm!("wfi") };
     }
 }
 
+
 /// Since project is `no_std`, custom panic handler is required.
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
+    // i need to make this override any UART locks or else panic wont work when a core holds it
     println!("  _  _______ ____  _   _ _____ _       ____   _    _   _ ___ ____   _ ");
     println!(" | |/ / ____|  _ \\| \\ | | ____| |     |  _ \\ / \\  | \\ | |_ _/ ___| | |");
     println!(" | ' /|  _| | |_) |  \\| |  _| | |     | |_) / _ \\ |  \\| || | |     | |");

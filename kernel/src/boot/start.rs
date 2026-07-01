@@ -1,7 +1,7 @@
 use core::arch::asm;
 use crate::arch::riscv::{r_mstatus, w_mstatus, w_mepc, w_satp, w_pmpaddr0, w_pmpcfg0, w_medeleg, w_mideleg, w_sie, r_sie, r_mhartid, w_tp, r_menvcfg, w_menvcfg, w_stimecmp, r_time, r_mcounteren, w_mcounteren};
 use crate::boot::TIMER_INTR_RATE;
-use crate::process::cpu::NUM_CPU;
+use crate::process::NUM_CPU;
 
 #[unsafe(no_mangle)]
 pub static mut KERNEL_STACK_TOP: [u8; 4096*NUM_CPU] = [0; 4096*NUM_CPU];
