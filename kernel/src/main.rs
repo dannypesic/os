@@ -34,16 +34,16 @@ pub extern "C" fn main() -> ! {
     if r_tp() == 0 {
 
         init_mem_pages();
-        kvm_init();
+        kvm_init().unwrap();
 
         kvm_init_hart();
         trapinithart();
 
         println!("pages before: {}", get_free_pages());
-        let x = alloc_page().expect("alloc_page failed: kernel out of memory");
+        let x = alloc_page().unwrap();
 
         println!("pages during: {}", get_free_pages());
-        free_page(x);
+        free_page(x).unwrap();
         println!("pages after: {}", get_free_pages());
         *MAIN_STARTED.get() = true;
     } else {

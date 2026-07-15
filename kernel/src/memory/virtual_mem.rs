@@ -131,15 +131,14 @@ fn install_satp(pagetable: &Pagetable) {
 
 static KERNEL_PAGETABLE: SpinCell<*mut Pagetable> = SpinCell::new(0 as *mut Pagetable);
 
-fn make_kernel_pagetable() {
+fn make_kernel_pagetable() -> KResult<()> {
     let mut pgtbl = KERNEL_PAGETABLE.get();
-    match alloc_page() {
-        Err(msg) => { panic!("{}", msg) },
-        Ok(page) => {
-            unsafe { write_bytes(page as *mut u8, 0, PAGE_SIZE); }
-            *pgtbl = page as *mut Pagetable;
-        }
+    let page = alloc_page()?;
+    unsafe {
+        write_bytes(page as *mut u8, 0, PAGE_SIZE);
     }
+    *pgtbl = page as *mut Pagetable;
+    Ok(())
 }
 
 fn map_kernel_data() -> KResult<()> {
@@ -166,9 +165,10 @@ fn map_kernel_data() -> KResult<()> {
     Ok(())
 }
 
-pub fn kvm_init() {
-    make_kernel_pagetable();
-    map_kernel_data().expect("failed to initially memmap kernel pages");
+pub fn kvm_init() -> KResult<()> {
+    make_kernel_pagetable()?;
+    map_kernel_data()?;
+    Ok(())
 }
 
 pub fn kvm_init_hart() {

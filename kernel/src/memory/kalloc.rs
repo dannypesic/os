@@ -30,7 +30,7 @@ pub fn init_mem_pages() {
 
         loop {
             if (page_ptr as usize) <= (MEM_END - PAGE_SIZE) {
-                free_page(page_ptr as *mut [u8; PAGE_SIZE]);
+                free_page(page_ptr as *mut [u8; PAGE_SIZE]).unwrap();
                 page_ptr = page_ptr.add(PAGE_SIZE);
             } else {
                 break;
@@ -40,7 +40,7 @@ pub fn init_mem_pages() {
 }
 
 /// Frees a page obtained from `alloc_page()`, returning it to the kernel.
-pub fn free_page(page: *mut [u8; PAGE_SIZE]) {
+pub fn free_page(page: *mut [u8; PAGE_SIZE]) -> KResult<()>{
     let addr = page as *const u8;
     unsafe {
         if (
@@ -48,7 +48,7 @@ pub fn free_page(page: *mut [u8; PAGE_SIZE]) {
             (addr < core::ptr::addr_of!(end) ||
                 addr as usize >= MEM_END
             ) {
-            panic!("invalid page address used for free_page()");
+            return Err("invalid page address used for free_page()");
         }
 
         let mut kernel_mem = KERNEL_MEMORY.get();
@@ -58,7 +58,7 @@ pub fn free_page(page: *mut [u8; PAGE_SIZE]) {
         kernel_mem.next = r;
         kernel_mem.free_pages += 1;
     }
-
+    Ok(())
 }
 
 /// Allocates a 4096 byte memory page.
