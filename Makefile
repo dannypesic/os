@@ -13,7 +13,7 @@ HOST    := $(shell rustc -vV | sed -n 's/^host: //p')
 TOOLBIN := $(shell rustc --print sysroot)/lib/rustlib/$(HOST)/bin
 
 QEMU     := qemu-system-riscv64
-CPUS     := 2
+CPUS     := 3
 QEMUOPTS := -machine virt -bios none -m 128M -smp $(CPUS) -nographic
 QEMUOPTS += -kernel $(KERNEL)
 

@@ -6,18 +6,15 @@ use crate::process::cpu::Cpu;
 
 struct Spinlock<T> {
     locked: u32,
-    cpuid: Option<usize>,
+    cpuid: isize,
     content: T
 }
 
 impl<T> Spinlock<T> {
     pub fn acquire(&mut self) {
         Cpu::push_off();
-        if !self.cpuid.is_none() {
-            if self.cpuid.unwrap() == Cpu::get_current_cpuid() {
-                panic!("hart {} attempted acquiring its own spinlock!\nPanicked to prevent kernel deadlock.",
-                       self.cpuid.unwrap())
-            }
+        if self.cpuid == Cpu::get_current_cpuid() as isize {
+            panic!("hart {} attempted acquiring its own spinlock!", Cpu::get_current_cpuid());
         }
         let mut result: u32;
         loop {
@@ -32,34 +29,30 @@ impl<T> Spinlock<T> {
             if result == 0 { break; }
         }
 
-        self.cpuid = Some(Cpu::get_current_cpuid());
-        self.locked = 1;
+        self.cpuid = Cpu::get_current_cpuid() as isize;
     }
 
     pub fn release(&mut self) {
-        if !self.cpuid.is_none() {
-            if self.cpuid.unwrap() != Cpu::get_current_cpuid() {
-                panic!("hart {} attempted releasing hart {}'s spinlock!",
-                       Cpu::get_current_cpuid(),
-                       self.cpuid.unwrap()
-                )
-            }
+        if self.cpuid != Cpu::get_current_cpuid() as isize {
+            panic!("hart {} attempted releasing hart {}'s spinlock!",
+                   Cpu::get_current_cpuid(),
+                   self.cpuid
+            )
         }
+        self.cpuid = -1;
         unsafe {
             asm!(
             "amoswap.w.rl x0, x0, ({})",
             in(reg)  &(self.locked) as *const u32
             );
         }
-        self.cpuid = None;
-        self.locked = 0;
         Cpu::pop_off();
     }
 
     pub const fn new(value: T) -> Spinlock<T> {
         Spinlock {
             locked: 0,
-            cpuid: None,
+            cpuid: -1,
             content: value,
         }
     }
