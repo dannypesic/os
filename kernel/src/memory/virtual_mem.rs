@@ -69,9 +69,9 @@ fn walk( pagetable: *mut Pagetable, virt_addr: usize, should_alloc: bool) -> Res
             if !(*current_pte).is_valid() {
                 if !should_alloc { return Err(()); }
                 let page = alloc_page()?;
-                write_bytes(page.as_mut_ptr(), 0, PAGE_SIZE);
+                write_bytes(page as *mut u8, 0, PAGE_SIZE);
                 // note here: this only works because kernel is identity mapped
-                *current_pte = Pte::phys_addr_to_pte(page.as_mut_ptr() as usize, PTE_VALID);
+                *current_pte = Pte::phys_addr_to_pte(page as usize, PTE_VALID);
             }
             current_pagetable = (*current_pte).get_pagetable_mut();
         }
@@ -135,8 +135,8 @@ fn make_kernel_pagetable() {
     match alloc_page() {
         Err(()) => { panic!("couldn't make kernel pagetable, kernel out of memory!") },
         Ok(page) => {
-            unsafe { write_bytes(page.as_mut_ptr(), 0, PAGE_SIZE); }
-            *pgtbl = page.as_mut_ptr() as *mut Pagetable;
+            unsafe { write_bytes(page as *mut u8, 0, PAGE_SIZE); }
+            *pgtbl = page as *mut Pagetable;
         }
     }
 }
