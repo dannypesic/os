@@ -11,9 +11,11 @@ use crate::io::print::_print;
 
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
-use crate::arch::riscv::{intr_on, r_tp};
+use crate::arch::riscv::{r_tp};
 use crate::memory::kalloc::{alloc_page, free_page, get_free_pages, init_mem_pages};
+use crate::memory::virtual_mem::{kvm_init, kvm_init_hart};
 use crate::process::spinlock::SpinCell;
+use crate::trap::kerneltrap::trapinithart;
 
 // All Assembly files are added here to be included into the build.
 global_asm!(include_str!("boot/entry.S"));
@@ -31,9 +33,13 @@ pub extern "C" fn main() -> ! {
     if r_tp() == 0 {
 
         init_mem_pages();
-        trap::kerneltrap::trapinithart();
+        kvm_init();
+
+        kvm_init_hart();
+        trapinithart();
+
         println!("pages before: {}", get_free_pages());
-        let x = alloc_page();
+        let x = alloc_page().expect("alloc_page failed: kernel out of memory");
 
         println!("pages during: {}", get_free_pages());
         free_page(x);
@@ -43,7 +49,9 @@ pub extern "C" fn main() -> ! {
         loop {
             if *MAIN_STARTED.get() == true { break; }
         }
-        trap::kerneltrap::trapinithart();
+        kvm_init_hart();
+        trapinithart();
+
     }
 
     println!("Hello, world!");

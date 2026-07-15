@@ -7,7 +7,7 @@ pub struct Uart;
 
 pub static UART: SpinCell<Uart> = SpinCell::new(Uart);
 
-const UART0: usize = 0x1000_0000;
+pub const UART0: usize = 0x1000_0000;
 
 const THR: usize = 0; // Transmit Holding Register: write a byte here to send i22t
 const LSR: usize = 5; // Line Status Register: tells us when the UART is ready

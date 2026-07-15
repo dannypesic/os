@@ -29,7 +29,7 @@ pub fn init_mem_pages() {
 
         loop {
             if (page_ptr as usize) <= (MEM_END - PAGE_SIZE) {
-                free_page(page_ptr);
+                free_page(&mut *(page_ptr as *mut [u8; PAGE_SIZE]));
                 page_ptr = page_ptr.add(PAGE_SIZE);
             } else {
                 break;
@@ -38,19 +38,21 @@ pub fn init_mem_pages() {
     }
 }
 
-pub fn free_page(phys_addr: *const u8) {
+/// Frees a page obtained from `alloc_page()`, returning it to the kernel.
+pub fn free_page(page: &mut [u8; PAGE_SIZE]) {
+    let addr = page as *const u8;
     unsafe {
         if (
-            phys_addr as usize % PAGE_SIZE != 0) ||
-            (phys_addr < core::ptr::addr_of!(end) ||
-                phys_addr as usize >= MEM_END
+            addr as usize % PAGE_SIZE != 0) ||
+            (addr < core::ptr::addr_of!(end) ||
+                addr as usize >= MEM_END
             ) {
             panic!("invalid page address used for free_page()");
         }
 
         let mut kernel_mem = KERNEL_MEMORY.get();
 
-        let r = phys_addr as *mut RunPage;
+        let r = addr as *mut RunPage;
         (*r).next = kernel_mem.next;
         kernel_mem.next = r;
         kernel_mem.free_pages += 1;
@@ -58,14 +60,19 @@ pub fn free_page(phys_addr: *const u8) {
 
 }
 
-pub fn alloc_page() -> *const u8 {
+/// Allocates a 4096 byte memory page.
+/// `free_page()` must be called when done to prevent a memory leak.
+/// The returning address is a kernel virtual address.
+pub fn alloc_page() -> Result<&'static mut [u8; PAGE_SIZE], ()>{
     unsafe {
         let mut kernel_mem = KERNEL_MEMORY.get();
         let ret = kernel_mem.next.clone();
+        if ret == (0 as *mut RunPage) {
+            return Err(());
+        }
         kernel_mem.next = (*kernel_mem.next).next;
         kernel_mem.free_pages -= 1;
-
-        ret as *const u8
+        Ok(&mut *(ret as *mut [u8; PAGE_SIZE]))
     }
 }
 

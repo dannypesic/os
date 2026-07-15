@@ -12,6 +12,8 @@ SECTIONS
   .text : {
     *(.text.entry)
     *(.text .text.*)
+    . = ALIGN(0x1000);
+    PROVIDE(etext = .);
   }
 
   . = ALIGN(0x1000);

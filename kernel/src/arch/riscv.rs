@@ -89,23 +89,19 @@ pub fn w_mepc(addr: usize) {
 }
 
 #[inline]
-pub fn r_satp() -> usize {
-    let val: usize;
-    unsafe {
-        asm!(
-        "csrr {}, satp",
-        out(reg) val,
-        );
-    }
-    val
-}
-#[inline]
 pub fn w_satp(pt_addr: usize) {
     unsafe {
         asm!(
         "csrw satp, {}",
         in(reg) pt_addr,
         );
+    }
+}
+
+#[inline]
+pub fn sfence_vma() {
+    unsafe {
+        asm!("sfence.vma zero, zero");
     }
 }
 
