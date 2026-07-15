@@ -1,0 +1,1 @@
+pub(crate) type KResult<T> = Result<T, &'static str>;

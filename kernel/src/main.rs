@@ -6,6 +6,7 @@ pub mod io;
 pub mod trap;
 pub mod process;
 pub mod memory;
+pub mod klib;
 
 use crate::io::print::_print;
 

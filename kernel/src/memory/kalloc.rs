@@ -1,5 +1,6 @@
 use crate::memory::{end, MEM_END, PAGE_SIZE};
 use crate::process::spinlock::{SpinCell};
+use crate::klib::KResult;
 
 #[derive(Clone)]
 struct RunPage {
@@ -63,12 +64,12 @@ pub fn free_page(page: *mut [u8; PAGE_SIZE]) {
 /// Allocates a 4096 byte memory page.
 /// `free_page()` must be called when done to prevent a memory leak.
 /// The returning address is a kernel virtual address.
-pub fn alloc_page() -> Result<* mut [u8; PAGE_SIZE], ()>{
+pub fn alloc_page() -> KResult<* mut [u8; PAGE_SIZE]>{
     unsafe {
         let mut kernel_mem = KERNEL_MEMORY.get();
         let ret = kernel_mem.next.clone();
         if ret == (0 as *mut RunPage) {
-            return Err(());
+            return Err("kernel out of memory");
         }
         kernel_mem.next = (*kernel_mem.next).next;
         kernel_mem.free_pages -= 1;
