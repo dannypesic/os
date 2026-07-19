@@ -28,10 +28,6 @@ build:
 qemu: build
 	$(QEMU) $(QEMUOPTS)
 
-qemu-gdb: build
-	@echo "==> QEMU waiting for a debugger on tcp::26000 (Ctrl-A X to quit)."
-	$(QEMU) $(QEMUOPTS) -S -gdb tcp::26000
-
 objdump: build
 	$(TOOLBIN)/llvm-objdump -d $(KERNEL) | less
 

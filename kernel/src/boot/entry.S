@@ -3,7 +3,7 @@
 .global _entry
 _entry:
 
-        la sp, KERNEL_STACK_TOP // defined in start.rs
+        la sp, KERNEL_STACK_BASE // defined in start.rs
         li a0, 4096 // kstack size
         csrr a1, mhartid
         addi a1, a1, 1

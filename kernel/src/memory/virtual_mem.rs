@@ -3,9 +3,9 @@ use crate::arch::riscv::{sfence_vma, w_satp};
 use crate::io::uart;
 use crate::klib::KResult;
 use crate::memory::kalloc::alloc_page;
-use crate::memory::{etext, KERNEL_BASE, MEM_END, PAGE_SIZE};
+use crate::memory::{etext, KERNEL_BASE, MAX_VIRTUAL_ADDRESS, MEM_END, PAGE_SIZE, TRAMPOLINE};
 use crate::process::spinlock::SpinCell;
-
+use crate::trap::usertrap::trampoline;
 
 /// 10 bits (0), Physical Page Number (44 bits, physical address >> 12), 10 permission bits.
 /// - 9: for OS for whatever
@@ -38,7 +38,7 @@ impl Pte {
 
 }
 
-struct Pagetable {
+pub struct Pagetable {
      content: [Pte; 512]
 }
 
@@ -53,9 +53,13 @@ impl Pagetable {
     }
 }
 
-/// 2^38 addresses. The final SV39 bit is removed to avoid handling sign extension.
-const MAX_VIRTUAL_ADDRESS: usize = 1 << (9 + 9 + 9 + 12 - 1);
-const PTE_VALID: usize = 1;
+pub const PTE_V: usize = 1;
+pub const PTE_R: usize = 1 << 1;
+pub const PTE_W: usize = 1 << 2;
+pub const PTE_X: usize = 1 << 3;
+pub const PTE_U: usize = 1 << 4;
+
+
 
 /// Walks the pagetable for a given virtual address, allocating
 /// new pages if `should_alloc` is true. Returns a pointer to
@@ -72,7 +76,7 @@ fn walk(pagetable: *mut Pagetable, virt_addr: usize, should_alloc: bool) -> KRes
                 let page = alloc_page()?;
                 write_bytes(page as *mut u8, 0, PAGE_SIZE);
                 // note here: this only works because kernel is identity mapped
-                *current_pte = Pte::phys_addr_to_pte(page as usize, PTE_VALID);
+                *current_pte = Pte::phys_addr_to_pte(page as usize, PTE_V);
             }
             current_pagetable = (*current_pte).get_pagetable_mut();
         }
@@ -85,7 +89,16 @@ fn walk(pagetable: *mut Pagetable, virt_addr: usize, should_alloc: bool) -> KRes
 /// addresses starting at `phys_addr` for `size` bytes.
 ///
 /// `virt_addr` and `size` must be page aligned.
-fn map_pages(pagetable: *mut Pagetable, virt_addr: usize, phys_addr: usize, size: usize, perms: usize) -> KResult<()> {
+///
+/// ## Perms
+/// PTE_R: Read
+///
+/// PTE_W: Write
+///
+/// PTE_X: Execute
+///
+/// PTE_U: Accessible from User mode
+pub fn map_pages(pagetable: *mut Pagetable, virt_addr: usize, phys_addr: usize, size: usize, perms: usize) -> KResult<()> {
 
     if virt_addr % PAGE_SIZE != 0 {
         return Err("virt_addr is not page-aligned");
@@ -107,7 +120,7 @@ fn map_pages(pagetable: *mut Pagetable, virt_addr: usize, phys_addr: usize, size
             if (*pte).is_valid() {
                 return Err("map_pages: remap");
             }
-            *pte = Pte::phys_addr_to_pte(pa, perms | PTE_VALID );
+            *pte = Pte::phys_addr_to_pte(pa, perms | PTE_V );
         }
         if init == last { break; }
         init += PAGE_SIZE;
@@ -117,19 +130,39 @@ fn map_pages(pagetable: *mut Pagetable, virt_addr: usize, phys_addr: usize, size
     Ok(())
 }
 
-fn install_satp(pagetable: &Pagetable) {
-    sfence_vma();
+/// Finds the physical address corresponding to a Pagetable virtual address.
+pub fn walk_addr(pagetable: *mut Pagetable, virt_addr: usize) -> KResult<usize> {
 
-    let satp = ((pagetable as *const Pagetable) as usize)
+    let pte = walk(pagetable, virt_addr, false)?;
+
+    unsafe {
+        if !(*pte).is_valid() {
+            return Err("attempted walk_addr to invalid address");
+        }
+        if (*pte).value & PTE_U == 0 {
+            return Err("walkaddr: address must be user accessible");
+        }
+        
+        let page_base = ((*pte).value >> 10) << 12;
+        Ok(page_base | (virt_addr & (PAGE_SIZE - 1)))
+    }
+    
+}
+
+pub fn make_satp(pagetable: *const Pagetable) -> usize {
+    (pagetable as usize)
         << 20           // erases top 4 bits for mode and 16 for ASID
         >> 32           // shifts bits back by 20, then erases the 12 offset bits, giving Physical Page Number
         | (8 << 60)     // top 4 bits must be mode, 8 is mode SV39
-    ;
-    w_satp(satp);
+}
+
+pub fn install_satp(pagetable: *const Pagetable) {
+    sfence_vma();
+    w_satp(make_satp(pagetable));
     sfence_vma()
 }
 
-static KERNEL_PAGETABLE: SpinCell<*mut Pagetable> = SpinCell::new(0 as *mut Pagetable);
+pub static KERNEL_PAGETABLE: SpinCell<*mut Pagetable> = SpinCell::new(0 as *mut Pagetable);
 
 fn make_kernel_pagetable() -> KResult<()> {
     let mut pgtbl = KERNEL_PAGETABLE.get();
@@ -142,25 +175,23 @@ fn make_kernel_pagetable() -> KResult<()> {
 }
 
 fn map_kernel_data() -> KResult<()> {
-    const R: usize = 1 << 1;
-    const W: usize = 1 << 2;
-    const X: usize = 1 << 3;
     let pt = *KERNEL_PAGETABLE.get();
 
-    // My IDE is flagging this even though it is perfectly safe.
+    // My IDE is flagging this even though it is safe.
     // If you are running into the same issue, ignore it.
     let end_text = addr_of!(etext) as usize;
 
     // UART
-    map_pages(pt, uart::UART0, uart::UART0, PAGE_SIZE, R | W)?;
+    map_pages(pt, uart::UART0, uart::UART0, PAGE_SIZE, PTE_R | PTE_W)?;
 
     // Kernel instructions
-    map_pages(pt, KERNEL_BASE, KERNEL_BASE, end_text - KERNEL_BASE, R | X)?;
+    map_pages(pt, KERNEL_BASE, KERNEL_BASE, end_text - KERNEL_BASE, PTE_R | PTE_X)?;
 
     // All kernel data
-    map_pages(pt, end_text, end_text, MEM_END - end_text, R | W)?;
+    map_pages(pt, end_text, end_text, MEM_END - end_text, PTE_R | PTE_W)?;
 
-    // Later: map trampoline
+    // Trampoline
+    map_pages(pt, TRAMPOLINE, trampoline as *const () as usize, PAGE_SIZE, PTE_R | PTE_X)?;
 
     Ok(())
 }
@@ -172,5 +203,5 @@ pub fn kvm_init() -> KResult<()> {
 }
 
 pub fn kvm_init_hart() {
-    unsafe { install_satp(&**KERNEL_PAGETABLE.get()) }
+    install_satp(*KERNEL_PAGETABLE.get())
 }

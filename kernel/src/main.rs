@@ -13,14 +13,19 @@ use crate::io::print::_print;
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 use crate::arch::riscv::{r_tp};
-use crate::memory::kalloc::{alloc_page, free_page, get_free_pages, init_mem_pages};
+use crate::memory::kalloc::{init_mem_pages};
 use crate::memory::virtual_mem::{kvm_init, kvm_init_hart};
+use crate::process::run_user_proc_test;
 use crate::process::spinlock::SpinCell;
-use crate::trap::kerneltrap::trapinithart;
+use crate::trap::kerneltrap::kernel_trap_handler_install;
 
 // All Assembly files are added here to be included into the build.
 global_asm!(include_str!("boot/entry.S"));
 global_asm!(include_str!("trap/kernelvec.S"));
+global_asm!(include_str!("trap/trampoline.S"));
+
+global_asm!(include_str!("process/initcode.S")); // process testing
+
 
 
 /// The initial Rust code called from entry.S, handling the kernel.
@@ -35,29 +40,31 @@ pub extern "C" fn main() -> ! {
 
         init_mem_pages();
         kvm_init().unwrap();
-
         kvm_init_hart();
-        trapinithart();
+        kernel_trap_handler_install();
 
-        println!("pages before: {}", get_free_pages());
-        let x = alloc_page().unwrap();
-
-        println!("pages during: {}", get_free_pages());
-        free_page(x).unwrap();
-        println!("pages after: {}", get_free_pages());
+        // println!("pages before: {}", get_free_pages());
+        // let x = alloc_page().unwrap();
+        //
+        // println!("pages during: {}", get_free_pages());
+        // free_page(x).unwrap();
+        // println!("pages after: {}", get_free_pages());
         *MAIN_STARTED.get() = true;
+
+        println!("lets test this john!");
+        run_user_proc_test().unwrap();
     } else {
         loop {
             if *MAIN_STARTED.get() == true { break; }
         }
         kvm_init_hart();
-        trapinithart();
+        kernel_trap_handler_install();
 
     }
 
-    println!("Hello, world!");
-    unsafe { asm!("ecall"); }
-    println!("I'm back home!");
+    // println!("Hello, world!");
+    // unsafe { asm!("ecall"); }
+    // println!("I'm back home!");
 
     loop {
         unsafe { asm!("wfi") };

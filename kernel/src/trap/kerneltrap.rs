@@ -6,8 +6,8 @@ unsafe extern "C" {
     fn kernelvec();
 }
 
-/// Installs `kernelvec` into each hart's stvec
-pub fn trapinithart() {
+/// Installs `kernelvec` into a hart's stvec
+pub fn kernel_trap_handler_install() {
     w_stvec(kernelvec as *const () as usize);
 }
 

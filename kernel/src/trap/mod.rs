@@ -1,1 +1,2 @@
-pub(crate) mod kerneltrap;
+pub mod kerneltrap;
+pub mod usertrap;

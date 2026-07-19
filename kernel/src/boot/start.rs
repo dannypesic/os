@@ -4,10 +4,10 @@ use crate::boot::TIMER_INTR_RATE;
 use crate::process::NUM_CPU;
 
 #[unsafe(no_mangle)]
-pub static mut KERNEL_STACK_TOP: [u8; 4096*NUM_CPU] = [0; 4096*NUM_CPU];
+pub static mut KERNEL_STACK_BASE: [u8; 4096*NUM_CPU] = [0; 4096*NUM_CPU];
 
 /// Early boot sequence. Grants permissions from `M` to `S` then jumps to `main()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn start() -> ! {
 
     let mut mpp: usize = r_mstatus();
