@@ -166,6 +166,53 @@ pub fn walk_addr(pagetable: *mut Pagetable, virt_addr: usize) -> KResult<usize> 
     
 }
 
+/// Copies `src.len()` bytes from a kernel slice into user virtual memory
+/// starting at `dst_va` in `pagetable`.
+pub fn copy_out(pagetable: *mut Pagetable, mut dst_va: usize, src: &[u8]) -> KResult<()> {
+
+    let mut copied = 0;
+    while copied < src.len() {
+        let va_base = dst_va & !(PAGE_SIZE - 1);
+        let pa_base = walk_addr(pagetable, va_base)?;
+
+        let offset = dst_va - va_base;
+        let n = core::cmp::min(PAGE_SIZE - offset, src.len() - copied);
+
+        unsafe {
+            // identity mapped kernel so physical address is a usable pointer.
+            let dst = (pa_base + offset) as *mut u8;
+            core::ptr::copy_nonoverlapping(src[copied..].as_ptr(), dst, n);
+        }
+
+        copied += n;
+        dst_va = va_base + PAGE_SIZE;
+    }
+    Ok(())
+}
+
+/// Copies `dst.len()` bytes from user virtual memory starting at `src_va`
+/// in `pagetable` into a kernel slice.
+pub fn copy_in(pagetable: *mut Pagetable, dst: &mut [u8], mut src_va: usize) -> KResult<()> {
+
+    let mut copied = 0;
+    while copied < dst.len() {
+        let va_base = src_va & !(PAGE_SIZE - 1);
+        let pa_base = walk_addr(pagetable, va_base)?;
+
+        let offset = src_va - va_base;
+        let n = core::cmp::min(PAGE_SIZE - offset, dst.len() - copied);
+
+        unsafe {
+            let src = (pa_base + offset) as *const u8;
+            core::ptr::copy_nonoverlapping(src, dst[copied..].as_mut_ptr(), n);
+        }
+
+        copied += n;
+        src_va = va_base + PAGE_SIZE;
+    }
+    Ok(())
+}
+
 pub fn make_satp(pagetable: *const Pagetable) -> usize {
     (pagetable as usize)
         << 20           // erases top 4 bits for mode and 16 for ASID
