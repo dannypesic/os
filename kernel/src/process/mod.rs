@@ -1,7 +1,7 @@
 use core::cmp::PartialEq;
-use core::ptr::{addr_of, write_bytes};
-use crate::klib::KResult;
-use crate::memory::kalloc::alloc_page;
+use core::ptr::addr_of;
+use crate::klib::{Handle, KResult};
+use crate::memory::kalloc::{alloc_page};
 use crate::memory::{PAGE_SIZE, TRAMPOLINE};
 use crate::memory::virtual_mem::{make_satp, map_pages, Pagetable, KERNEL_PAGETABLE, PTE_R, PTE_U, PTE_W, PTE_X};
 use crate::process::cpu::Cpu;
@@ -11,55 +11,59 @@ use crate::trap::usertrap::{prepare_user_return, trampoline, userret};
 
 pub mod spinlock;
 pub mod cpu;
+pub mod syscall;
 
 pub const NUM_CPU: usize = 3;
 pub const NUM_PROC: usize = 64;
 
 #[repr(C)]
 pub struct Trapframe {
-    /*   0 */ pub kernel_satp: usize,   // kernel page table
-    /*   8 */ pub kernel_sp: usize,     // top of process's kernel stack
-    /*  16 */ pub trap_handler: usize,   // user_trap()
-    /*  24 */ pub epc: usize,           // saved user program counter
-    /*  32 */ pub hartid: usize,        // saved kernel tp
-    /*  40 */ pub ra: usize,
-    /*  48 */ pub sp: usize,
-    /*  56 */ pub gp: usize,
-    /*  64 */ pub tp: usize,
-    /*  72 */ pub t0: usize,
-    /*  80 */ pub t1: usize,
-    /*  88 */ pub t2: usize,
-    /*  96 */ pub s0: usize,
-    /* 104 */ pub s1: usize,
-    /* 112 */ pub a0: usize,
-    /* 120 */ pub a1: usize,
-    /* 128 */ pub a2: usize,
-    /* 136 */ pub a3: usize,
-    /* 144 */ pub a4: usize,
-    /* 152 */ pub a5: usize,
-    /* 160 */ pub a6: usize,
-    /* 168 */ pub a7: usize,
-    /* 176 */ pub s2: usize,
-    /* 184 */ pub s3: usize,
-    /* 192 */ pub s4: usize,
-    /* 200 */ pub s5: usize,
-    /* 208 */ pub s6: usize,
-    /* 216 */ pub s7: usize,
-    /* 224 */ pub s8: usize,
-    /* 232 */ pub s9: usize,
-    /* 240 */ pub s10: usize,
-    /* 248 */ pub s11: usize,
-    /* 256 */ pub t3: usize,
-    /* 264 */ pub t4: usize,
-    /* 272 */ pub t5: usize,
-    /* 280 */ pub t6: usize,
+    pub kernel_satp: usize,    // 0        kernel page table
+    pub kernel_sp: usize,      // 8        top of process's kernel stack
+    pub trap_handler: usize,   // 16       user_trap()
+    pub epc: usize,            // 24       saved user program counter
+    pub hartid: usize,         // 32       saved kernel tp
+    pub ra: usize,             // 40
+    pub sp: usize,             // 48
+    pub gp: usize,             // 56
+    pub tp: usize,             // 64
+    pub t0: usize,             // 72
+    pub t1: usize,             // 80
+    pub t2: usize,             // 88
+    pub s0: usize,             // 96
+    pub s1: usize,             // 104
+    pub a0: usize,             // 112
+    pub a1: usize,             // 120
+    pub a2: usize,             // 128
+    pub a3: usize,             // 136
+    pub a4: usize,             // 144
+    pub a5: usize,             // 152
+    pub a6: usize,             // 160
+    pub a7: usize,             // 168
+    pub s2: usize,             // 176
+    pub s3: usize,             // 184
+    pub s4: usize,             // 192
+    pub s5: usize,             // 200
+    pub s6: usize,             // 208
+    pub s7: usize,             // 216
+    pub s8: usize,             // 224
+    pub s9: usize,             // 232
+    pub s10: usize,            // 240
+    pub s11: usize,            // 248
+    pub t3: usize,             // 256
+    pub t4: usize,             // 264
+    pub t5: usize,             // 272
+    pub t6: usize,             // 280
 }
 
 impl Trapframe {
 
-    /// Only called by `process_init()`. `kernel_sp` should be a pointer to the
-    /// top of an allocated page for the process' kernel stack, expressed as a `usize`.
-    fn new(kernel_sp: usize) -> Trapframe {
+    /// Does *not* allocate the process' kernel stack.
+    /// # Safety
+    /// - `kernel_sp` must be a pointer cast to a `usize`.
+    /// - It must point to the top of a process' kernel stack,
+    ///   which must be pre-allocated and mapped in the kernel pagetable.
+    unsafe fn new(kernel_sp: usize) -> Trapframe {
         Trapframe {
             kernel_satp: make_satp(*KERNEL_PAGETABLE.get()),
             kernel_sp,
@@ -101,7 +105,8 @@ impl Trapframe {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProcessStatus {
     Unused,
     Used,
@@ -110,93 +115,125 @@ pub enum ProcessStatus {
     Exited(usize),
 }
 
-#[derive(Clone, Copy)]
 pub struct Process {
     pub pid: usize,
     pub process_status: ProcessStatus,
-    pub trapframe: *mut Trapframe,
-    pub pagetable: *mut Pagetable,
+    pub trapframe: Option<Handle<Trapframe>>,
+    pub pagetable: Option<Handle<Pagetable>>,
 }
 
 impl Process {
+    pub fn trapframe(&mut self) -> &mut Trapframe {
+        self.trapframe.as_mut().expect("process has no trapframe")
+    }
+    pub fn pagetable(&mut self) -> &mut Pagetable {
+        self.pagetable.as_mut().expect("process has no pagetable")
+    }
+
+    /// Fetches the next PID.
+    fn alloc_pid() -> usize {
+        let mut val = PID_COUNTER.get();
+        *val += 1;
+        *val
+    }
+
+
+    /// Allocates a new process within the process table.
+    /// Returns the index of the process within the table.
+    ///
+    /// The memory allocator and paging must be enabled.
+    fn alloc() -> KResult<usize> {
+
+        for (idx, proc_cell) in PROCESS_TABLE.iter().enumerate() {
+            let mut proc = proc_cell.get();
+            if proc.process_status == Unused {
+
+                let proc_kstack_start = alloc_page()? as usize;
+                // Map to top of kernel memory in between guard pages based on idx
+                let kstack_map_addr = TRAMPOLINE - ((3 + 2*idx) * PAGE_SIZE);
+
+                // Note: this will `Err("map_pages: remap")` if the old kernel stack hasn't already been
+                // unmapped and freed, which should be called on the destructor that turns a process `Unused`.
+                map_pages(*KERNEL_PAGETABLE.get(), kstack_map_addr, proc_kstack_start, PAGE_SIZE, PTE_R | PTE_W)?;
+
+                // SAFETY: `proc_kstack_start` is a pointer cast to a usize. The process'
+                // kernel stack should be one page, so `proc_kstack_start + PAGE_SIZE` is
+                // the address of its top. This page is mapped above, satisfying `Trapframe::new`.
+                let trapframe = Handle::new(
+                    unsafe {
+                        Trapframe::new(kstack_map_addr + PAGE_SIZE)
+                    }
+                )?;
+
+                // Allocate user pagetable.
+                // SAFETY: the pagetable must be fully zeroed: its initialized
+                // form is being zeroed.
+                let pagetable = unsafe {
+                    Handle::<Pagetable>::new_zeroed()?
+                };
+
+                proc.pid = Process::alloc_pid();
+                proc.process_status = Used;
+                proc.trapframe = Some(trapframe);
+                proc.pagetable = Some(pagetable);
+
+                return Ok(
+                    idx
+                );
+            }
+        }
+
+        Err("Could not find an Unused process in the process table while allocating.")
+    }
+
+    // /// Sets the process as `Unused` and performs related cleanups.
+    fn free(&mut self) -> KResult<()> {
+        Pagetable::unmap_kernel(self.trapframe().kernel_sp - PAGE_SIZE, true)?;
+        self.pid = usize::MAX;
+        self.process_status = Unused;
+        self.trapframe = None;
+        self.pagetable = None;
+        // todo recursively free pagetable on Drop
+        // later: proc_text and proc_data should also be freed.
+        Ok(())
+    }
 
     const fn empty() -> Process {
         Process {
-            pid: 0,
+            pid: usize::MAX,
             process_status: Unused,
-            trapframe: 0 as *mut Trapframe,
-            pagetable: 0 as *mut Pagetable,
+            trapframe: None,
+            pagetable: None,
         }
     }
 
-    pub fn current() -> *mut Process {
-        unsafe { (*Cpu::get_current_cpu()).process }
+    pub fn current() -> &'static SpinCell<Process> {
+        let idx = unsafe {
+            (*Cpu::get_current_cpu()).proc_idx.unwrap()
+        };
+        PROCESS_TABLE.get(idx).unwrap()
     }
+
 }
 
 /// The table containing all `Process` structs.
-/// New processes are allocated with `alloc_process()`.
-static PROCESS_TABLE: SpinCell<[Process; NUM_PROC]> = SpinCell::new([Process::empty(); NUM_PROC]);
+/// New processes are allocated with `Process::alloc()`
+/// and always live in this table.
+pub static PROCESS_TABLE: [SpinCell<Process>; NUM_PROC] = [const { SpinCell::new(Process::empty())} ; NUM_PROC];
 
-/// The counter for the next available PID. Increment after using the value stored.
-/// PIDs are not reused. The first value starts at 1 for the init process.
-static PID_COUNTER: SpinCell<usize> = SpinCell::new(1);
+/// Monotonically increasing counter for PIDs.
+/// Begins at 0, so `Process::alloc_pid()` will return 1 for
+/// `init`.
+static PID_COUNTER: SpinCell<usize> = SpinCell::new(0);
 
-fn alloc_pid() -> usize {
-    let mut pidc = PID_COUNTER.get();
-    let pid= *pidc;
-    *pidc += 1;
-    pid
-}
-
-/// The memory allocator and paging must be on. After the process exits,
-/// `free_process` must be called to free the `Process` struct.
-fn alloc_process() -> KResult<*mut Process> {
-
-    let mut proc_table = PROCESS_TABLE.get();
-
-    for (idx, proc) in proc_table.iter_mut().enumerate() {
-        if proc.process_status == Unused {
-
-            // Allocate kernel stack
-            let proc_kstack = alloc_page()? as usize;
-
-            // Map to top of kernel memory in between guard pages based on idx
-            let kstack_map_addr = TRAMPOLINE - ((3 + 2*idx) * PAGE_SIZE);
-            map_pages(*KERNEL_PAGETABLE.get(), kstack_map_addr, proc_kstack, PAGE_SIZE, PTE_R | PTE_W)?;
-
-            // Allocate trapframe
-            let trapframe_buf = alloc_page()? as *mut Trapframe;
-            unsafe {
-                *trapframe_buf = Trapframe::new(proc_kstack + PAGE_SIZE); // set to top of stack
-            }
-
-            // Allocate user pagetable
-            let pagetable_buf = alloc_page()? as *mut Pagetable;
-            unsafe {
-                write_bytes(pagetable_buf as *mut u8,0, PAGE_SIZE);
-            }
-
-            proc.pid = alloc_pid();
-            proc.process_status = Used;
-            proc.trapframe = trapframe_buf;
-            proc.pagetable = pagetable_buf;
-
-            return Ok(proc as *mut Process);
-        }
-    }
-
-    Err("Could not find an Unused process in the process table while allocating.")
-}
-
-/// Returns to userspace for a given process after it is forked.
-fn forkret(process: *mut Process) {
+/// Returns to userspace for the current process after it is forked.
+fn forkret() {
 
     let userretfn = unsafe { core::mem::transmute::<usize, fn(usize)>(
         TRAMPOLINE + (userret as *const () as usize - trampoline as *const () as usize)
     ) };
 
-    userretfn(prepare_user_return(process))
+    userretfn(prepare_user_return())
 }
 
 pub fn run_user_proc_test() -> KResult<()> {
@@ -205,7 +242,8 @@ pub fn run_user_proc_test() -> KResult<()> {
         static _initcode_end: u8;
     }
 
-    let proc = alloc_process()?;
+    let idx = Process::alloc()?;
+    let mut proc = PROCESS_TABLE[idx].get();
     let proc_text = alloc_page()? as *mut u8;
     let proc_data = alloc_page()? as *mut u8;
     unsafe {
@@ -213,17 +251,20 @@ pub fn run_user_proc_test() -> KResult<()> {
         let len = addr_of!(_initcode_end) as usize - start as usize;
         core::ptr::copy(start, proc_text, len);
 
-        map_pages((*proc).pagetable, 0, proc_text as usize, PAGE_SIZE, PTE_R | PTE_X | PTE_U)?;
-        map_pages((*proc).pagetable, PAGE_SIZE, proc_data as usize, PAGE_SIZE, PTE_R | PTE_W | PTE_U)?;
-        map_pages((*proc).pagetable, TRAMPOLINE - PAGE_SIZE, (*proc).trapframe as usize, PAGE_SIZE, PTE_R | PTE_W)?;
-        map_pages((*proc).pagetable, TRAMPOLINE, trampoline as *const () as usize, PAGE_SIZE, PTE_R | PTE_X)?;
+
+        map_pages(proc.pagetable(), 0, proc_text as usize, PAGE_SIZE, PTE_R | PTE_X | PTE_U)?;
+        map_pages(proc.pagetable(), PAGE_SIZE, proc_data as usize, PAGE_SIZE, PTE_R | PTE_W | PTE_U)?;
+        map_pages(proc.pagetable(), TRAMPOLINE - PAGE_SIZE, proc.trapframe() as *mut Trapframe as usize, PAGE_SIZE, PTE_R | PTE_W)?;
+        map_pages(proc.pagetable(), TRAMPOLINE, trampoline as *const () as usize, PAGE_SIZE, PTE_R | PTE_X)?;
 
 
-        (*(*proc).trapframe).epc = 0;
-        (*(*proc).trapframe).sp = 2 * PAGE_SIZE;
-        (*Cpu::get_current_cpu()).process = proc;
+        proc.trapframe().epc = 0;
+        proc.trapframe().sp = 2 * PAGE_SIZE;
+        (*Cpu::get_current_cpu()).proc_idx = Some(idx);
     }
-    forkret(proc);
+
+    drop(proc);
+    forkret();
 
     Ok(())
 }

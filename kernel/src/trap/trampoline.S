@@ -68,7 +68,7 @@ uservec:
         csrw satp, t1
         sfence.vma zero, zero
 
-        # call usertrap()
+        # call user_trap()
         jalr t0
 
 .globl userret

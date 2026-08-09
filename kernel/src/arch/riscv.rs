@@ -284,8 +284,15 @@ pub fn intr_get() -> bool {
      (x & SSTATUS_SIE) != 0
 }
 
+
+/// Enabled interrupts.
+/// 
+/// # Safety
+/// Must not be called while a lock is held in the given hart.
+/// This could cause a deadlock, so ensure that all `SpinGuard`s
+/// are dropped before calling.
 #[inline]
-pub fn intr_on() {
+pub unsafe fn intr_on() {
     w_sstatus(r_sstatus() | SSTATUS_SIE);
 }
 

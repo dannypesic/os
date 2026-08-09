@@ -2,7 +2,7 @@ use core::ptr::{addr_of, write_bytes};
 use crate::arch::riscv::{sfence_vma, w_satp};
 use crate::io::uart;
 use crate::klib::KResult;
-use crate::memory::kalloc::alloc_page;
+use crate::memory::kalloc::{alloc_page, free_page};
 use crate::memory::{etext, KERNEL_BASE, MAX_VIRTUAL_ADDRESS, MEM_END, PAGE_SIZE, TRAMPOLINE};
 use crate::process::spinlock::SpinCell;
 use crate::trap::usertrap::trampoline;
@@ -28,8 +28,10 @@ impl Pte {
         (self.value & 1) != 0
     }
 
+    fn to_phys_addr(&self) -> usize {(self.value >> 10) << 12}
+
     fn get_pagetable_mut(&self) -> *mut Pagetable {
-        ((self.value >> 10) << 12) as *mut Pagetable
+        self.to_phys_addr() as *mut Pagetable
     }
 
     fn phys_addr_to_pte(phys_addr: usize, perms: usize) -> Pte {
@@ -50,6 +52,21 @@ impl Pagetable {
             None => { return Err("Invalid SV39 address") },
             Some(val) => { Ok(val as *mut Pte) }
         }
+    }
+
+
+    /// Specifically for the kernel pagetable.
+    ///
+    /// Unmaps the specific page that `virt_addr` is located in.
+    /// `should_free` dictates whether the data page is freed to the
+    /// kernel memory allocator.
+    pub fn unmap_kernel(virt_addr: usize, should_free: bool) -> KResult<()> {
+        let pte = walk(*KERNEL_PAGETABLE.get(), virt_addr, false)?;
+        let pa = unsafe { (*pte).to_phys_addr() };
+        unsafe { (*pte).value = 0; }
+        sfence_vma();
+        if should_free { free_page(pa as *mut [u8; PAGE_SIZE])?; }
+        Ok(())
     }
 }
 
@@ -143,7 +160,7 @@ pub fn walk_addr(pagetable: *mut Pagetable, virt_addr: usize) -> KResult<usize> 
             return Err("walkaddr: address must be user accessible");
         }
         
-        let page_base = ((*pte).value >> 10) << 12;
+        let page_base = (*pte).to_phys_addr();
         Ok(page_base | (virt_addr & (PAGE_SIZE - 1)))
     }
     

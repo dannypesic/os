@@ -1,14 +1,13 @@
 use core::cell::UnsafeCell;
 use crate::arch::riscv::{intr_get, intr_off, intr_on, r_tp};
 use crate::process::NUM_CPU;
-use crate::process::Process;
 
 #[derive(Clone, Copy)]
 pub struct Cpu {
     pub hartid: usize,
     pub intr_off_count: usize,
     prev_intr_enabled: bool,
-    pub process: *mut Process,
+    pub proc_idx: Option<usize>,
 }
 
 impl Cpu {
@@ -61,5 +60,5 @@ impl Cpus {
 }
 
 static CPUS: Cpus = Cpus(UnsafeCell::new(
-    [Cpu { hartid: 0, intr_off_count: 0, prev_intr_enabled: false, process: 0 as *mut Process }; NUM_CPU]
+    [Cpu { hartid: 0, intr_off_count: 0, prev_intr_enabled: false, proc_idx: None }; NUM_CPU]
 ));

@@ -8,7 +8,7 @@ _initcode_start:
      mv a1, sp
      li t0, 104
      li t1, 105
-     li t2, 105
+     li t2, 33
      sb t0, 0(sp)
      sb t1, 1(sp)
      sb t2, 2(sp)

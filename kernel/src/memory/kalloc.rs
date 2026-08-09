@@ -39,7 +39,9 @@ pub fn init_mem_pages() {
     }
 }
 
-/// Frees a page obtained from `alloc_page()`, returning it to the kernel.
+/// Frees a page obtained from `alloc_page()`, returning it to the kernel. 
+/// Fails if `page` is not page aligned, beyond max memory address, or
+/// inside of kernel data.
 pub fn free_page(page: *mut [u8; PAGE_SIZE]) -> KResult<()>{
     let addr = page as *const u8;
     unsafe {
@@ -64,7 +66,9 @@ pub fn free_page(page: *mut [u8; PAGE_SIZE]) -> KResult<()>{
 /// Allocates a 4096 byte memory page.
 /// `free_page()` must be called when done to prevent a memory leak.
 /// The returning address is a kernel virtual address.
-pub fn alloc_page() -> KResult<* mut [u8; PAGE_SIZE]>{
+/// 
+/// The returned pointer is guaranteed to be non-null.
+pub fn alloc_page() -> KResult<*mut [u8; PAGE_SIZE]>{
     unsafe {
         let mut kernel_mem = KERNEL_MEMORY.get();
         let ret = kernel_mem.next.clone();
@@ -74,7 +78,7 @@ pub fn alloc_page() -> KResult<* mut [u8; PAGE_SIZE]>{
         kernel_mem.next = (*kernel_mem.next).next;
         kernel_mem.free_pages -= 1;
         Ok(ret as *mut [u8; PAGE_SIZE])
-    }
+    } // todo make this return NonNull
 }
 
 pub fn get_free_pages() -> usize {
