@@ -28,6 +28,11 @@ impl Pte {
         (self.value & 1) != 0
     }
 
+    /// Determines whether the `Pte` points to a real data page.
+    fn is_leaf(&self) -> bool {
+        (self.value & (PTE_R | PTE_W | PTE_X)) != 0
+    }
+
     fn to_phys_addr(&self) -> usize {(self.value >> 10) << 12}
 
     fn get_pagetable_mut(&self) -> *mut Pagetable {
@@ -67,6 +72,25 @@ impl Pagetable {
         sfence_vma();
         if should_free { free_page(pa as *mut [u8; PAGE_SIZE])?; }
         Ok(())
+    }
+
+    fn free_children(&self) {
+        for pte in &self.content {
+            // Leaves are skipped: their data pages are owned elsewhere
+            if pte.is_valid() && !pte.is_leaf() {
+                let child = pte.get_pagetable_mut();
+                // Recursion is safe since it's only 3 layers.
+                Pagetable::free_children(unsafe { &*child });
+                let _ = free_page(child as *mut [u8; PAGE_SIZE]);
+            }
+        }
+    }
+}
+
+impl Drop for Pagetable {
+    /// Frees every interior table below the root; `Handle::drop` frees the root itself.
+    fn drop(&mut self) {
+        Pagetable::free_children(self);
     }
 }
 

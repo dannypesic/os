@@ -118,6 +118,8 @@ pub enum ProcessStatus {
 pub struct Process {
     pub pid: usize,
     pub process_status: ProcessStatus,
+    /// Size of the user address space in bytes (page aligned).
+    pub size: usize,
     pub trapframe: Option<Handle<Trapframe>>,
     pub pagetable: Option<Handle<Pagetable>>,
 }
@@ -174,6 +176,7 @@ impl Process {
 
                 proc.pid = Process::alloc_pid();
                 proc.process_status = Used;
+                proc.size = 0;
                 proc.trapframe = Some(trapframe);
                 proc.pagetable = Some(pagetable);
 
@@ -186,15 +189,16 @@ impl Process {
         Err("Could not find an Unused process in the process table while allocating.")
     }
 
-    // /// Sets the process as `Unused` and performs related cleanups.
+    /// Sets the process as `Unused` and performs related cleanups.
     fn free(&mut self) -> KResult<()> {
+        // Free the kernel stack in the kernel's pagetable
         Pagetable::unmap_kernel(self.trapframe().kernel_sp - PAGE_SIZE, true)?;
+
         self.pid = usize::MAX;
+        self.size = 0;
         self.process_status = Unused;
         self.trapframe = None;
         self.pagetable = None;
-        // todo recursively free pagetable on Drop
-        // later: proc_text and proc_data should also be freed.
         Ok(())
     }
 
@@ -202,6 +206,7 @@ impl Process {
         Process {
             pid: usize::MAX,
             process_status: Unused,
+            size: 0,
             trapframe: None,
             pagetable: None,
         }
@@ -260,6 +265,7 @@ pub fn run_user_proc_test() -> KResult<()> {
 
         proc.trapframe().epc = 0;
         proc.trapframe().sp = 2 * PAGE_SIZE;
+        proc.size = 2 * PAGE_SIZE;
         (*Cpu::get_current_cpu()).proc_idx = Some(idx);
     }
 
