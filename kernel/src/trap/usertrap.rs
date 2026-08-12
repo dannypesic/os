@@ -1,6 +1,5 @@
 use crate::arch::riscv::{intr_off, r_scause, r_sepc, r_sstatus, r_time, r_tp, w_sepc, w_sstatus, w_stimecmp, w_stvec};
 use crate::memory::TRAMPOLINE;
-use crate::memory::virtual_mem::{make_satp};
 use crate::println;
 use crate::trap::kerneltrap::kernel_trap_handler_install;
 use crate::process::{Process};
@@ -71,7 +70,7 @@ pub fn prepare_user_return() -> usize {
     let (epc, satp) = {
         let mut proc = Process::current().get();
         proc.trapframe().hartid = r_tp();
-        (proc.trapframe().epc, make_satp(proc.pagetable()))
+        (proc.trapframe().epc, proc.pagetable().make_satp())
     };
 
     intr_off();

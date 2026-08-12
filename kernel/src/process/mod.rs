@@ -3,7 +3,7 @@ use core::ptr::addr_of;
 use crate::klib::{Handle, KResult};
 use crate::memory::kalloc::{alloc_page};
 use crate::memory::{PAGE_SIZE, TRAMPOLINE};
-use crate::memory::virtual_mem::{make_satp, map_pages, Pagetable, KERNEL_PAGETABLE, PTE_R, PTE_U, PTE_W, PTE_X};
+use crate::memory::virtual_mem::{Pagetable, KERNEL_PAGETABLE, PTE_R, PTE_U, PTE_W, PTE_X};
 use crate::process::cpu::Cpu;
 use crate::process::ProcessStatus::{Unused, Used};
 use crate::process::spinlock::SpinCell;
@@ -65,7 +65,7 @@ impl Trapframe {
     ///   which must be pre-allocated and mapped in the kernel pagetable.
     unsafe fn new(kernel_sp: usize) -> Trapframe {
         Trapframe {
-            kernel_satp: make_satp(*KERNEL_PAGETABLE.get()),
+            kernel_satp: KERNEL_PAGETABLE.get().as_ref().unwrap().make_satp(),
             kernel_sp,
             trap_handler: crate::trap::usertrap::user_trap as *const () as usize,
             epc: 0,
@@ -156,7 +156,7 @@ impl Process {
 
                 // Note: this will `Err("map_pages: remap")` if the old kernel stack hasn't already been
                 // unmapped and freed, which should be called on the destructor that turns a process `Unused`.
-                map_pages(*KERNEL_PAGETABLE.get(), kstack_map_addr, proc_kstack_start, PAGE_SIZE, PTE_R | PTE_W)?;
+                KERNEL_PAGETABLE.get().as_mut().unwrap().map_pages(kstack_map_addr, proc_kstack_start, PAGE_SIZE, PTE_R | PTE_W)?;
 
                 // SAFETY: `proc_kstack_start` is a pointer cast to a usize. The process'
                 // kernel stack should be one page, so `proc_kstack_start + PAGE_SIZE` is
@@ -257,10 +257,11 @@ pub fn run_user_proc_test() -> KResult<()> {
         core::ptr::copy(start, proc_text, len);
 
 
-        map_pages(proc.pagetable(), 0, proc_text as usize, PAGE_SIZE, PTE_R | PTE_X | PTE_U)?;
-        map_pages(proc.pagetable(), PAGE_SIZE, proc_data as usize, PAGE_SIZE, PTE_R | PTE_W | PTE_U)?;
-        map_pages(proc.pagetable(), TRAMPOLINE - PAGE_SIZE, proc.trapframe() as *mut Trapframe as usize, PAGE_SIZE, PTE_R | PTE_W)?;
-        map_pages(proc.pagetable(), TRAMPOLINE, trampoline as *const () as usize, PAGE_SIZE, PTE_R | PTE_X)?;
+        proc.pagetable().map_pages(0, proc_text as usize, PAGE_SIZE, PTE_R | PTE_X | PTE_U)?;
+        proc.pagetable().map_pages(PAGE_SIZE, proc_data as usize, PAGE_SIZE, PTE_R | PTE_W | PTE_U)?;
+        let trapframe_pa = proc.trapframe() as *mut Trapframe as usize;
+        proc.pagetable().map_pages(TRAMPOLINE - PAGE_SIZE, trapframe_pa, PAGE_SIZE, PTE_R | PTE_W)?;
+        proc.pagetable().map_pages(TRAMPOLINE, trampoline as *const () as usize, PAGE_SIZE, PTE_R | PTE_X)?;
 
 
         proc.trapframe().epc = 0;

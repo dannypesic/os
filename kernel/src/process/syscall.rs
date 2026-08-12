@@ -1,4 +1,3 @@
-use crate::memory::virtual_mem::copy_in;
 use crate::println;
 use crate::process::Process;
 
@@ -18,8 +17,7 @@ pub fn syscall() {
         let len = core::cmp::min(proc.trapframe().a2, 64);
 
         let mut buf: [u8; 64] = [0; 64];
-        let pt = proc.pagetable() as *mut _;
-        match copy_in(pt, &mut buf[..len], user_ptr) {
+        match proc.pagetable().copy_in(&mut buf[..len], user_ptr) {
             // SAFETY: it's the users fault if this is invalid
             Ok(()) => unsafe {
                 println!("{}", core::str::from_utf8_unchecked(&buf[..len]));
