@@ -1,6 +1,7 @@
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
-use core::ptr::{write_bytes, NonNull};
+use core::ptr::{NonNull, slice_from_raw_parts, write_bytes};
+use core::usize;
 use crate::memory::kalloc::{alloc_page, free_page};
 use crate::memory::PAGE_SIZE;
 
@@ -91,3 +92,105 @@ impl<T> DerefMut for Handle<T> {
         unsafe { &mut *(self.ptr.as_mut()) }
     }
 }
+
+fn is_aligned<T>(bytes: &[u8]) -> KResult<()> {
+    if bytes.as_ptr().align_offset(core::mem::align_of::<T>()) != 0 {
+	return Err("buffer is not aligned well")
+    }
+    Ok(())
+}
+
+/// Types that can be expressed as a buffer of bytes.
+/// Allows for operations on `Self` through a reference
+/// to a byte buffer.
+/// # Safety
+/// - Every possible initialized sequence of bytes of the
+/// right size must represent a valid `Self`.
+/// For example, this trait cannot be implemented for `bool`
+/// because a byte value might not match the discriminant
+/// for either `true` or `false`.
+pub unsafe trait FromBytes : Sized {
+    /// Errors if the byte buffer is not aligned or if the buffer
+    /// cannot fit the type.
+    fn from_bytes(bytes: &[u8]) -> KResult<&Self> {
+	is_aligned::<Self>(bytes)?;
+	if size_of_val(bytes) < size_of::<Self>() {
+	    return Err("FromBytes: byte buffer too small for value");
+	}
+	unsafe {
+	   Ok(&*(bytes.as_ptr() as *const Self))
+	}	
+    }
+
+    /// Errors if the byte buffer is not aligned or if the buffer
+    /// cannot fit the type.
+    fn from_bytes_mut(bytes: &mut [u8]) -> KResult<&mut Self> {
+	is_aligned::<Self>(bytes)?;
+	if size_of_val(bytes) < size_of::<Self>() {
+	    return Err("FromBytes: byte buffer too small for value");
+	}
+	unsafe {
+	   Ok(&mut*(bytes.as_ptr() as *mut Self))
+	}	
+    }
+
+
+    fn into_slice(bytes: &[u8]) -> KResult<&[Self]>  {
+	is_aligned::<Self>(bytes)?;
+	if size_of_val(bytes) % size_of::<Self>() != 0 {
+	    return Err("FromBytes: slice cannot fit entries properly");
+	}
+
+	let count = size_of_val(bytes) / size_of::<Self>();
+
+	unsafe {
+	    Ok(
+		&*slice_from_raw_parts(bytes.as_ptr() as *const Self, count)
+	    )
+	}
+    }
+  
+}
+
+
+
+/// `usize`-aligned byte buffer with N bytes.
+#[repr(align(8))]
+pub struct AlignedBuffer<const N: usize>(pub [u8; N]);
+    
+
+impl<const N: usize> AlignedBuffer<N> {
+    pub fn new_zeroed() -> AlignedBuffer<N> {
+	AlignedBuffer([0u8; N])
+    }
+    
+    pub fn as_slice(&self) -> &[u8] {
+	&self.0
+    }
+
+    pub fn as_mut(&mut self) -> &mut [u8] {
+	&mut self.0
+    }
+
+    pub fn len(&self) -> usize {
+	self.as_slice().len()
+    }
+
+    pub fn as_usize(&self) -> &[usize] {
+	let ptr = self.as_slice().as_ptr() as *const usize;
+	let len = self.len() / size_of::<usize>();
+	unsafe {
+	    core::slice::from_raw_parts(ptr, len)
+	}
+    }
+
+    pub fn as_usize_mut(&mut self) -> &mut [usize] {
+	let ptr = self.as_mut().as_mut_ptr() as *mut usize;
+	let len = self.len() / size_of::<usize>();
+	unsafe {
+	    core::slice::from_raw_parts_mut(ptr, len)
+	}
+    }
+
+}
+
