@@ -16,11 +16,14 @@ QEMUOPTS = -machine virt -bios none -m 128M -smp $(CPUS) -nographic
 QEMUOPTS += -kernel $(KERNEL)
 
 
-.PHONY: all build qemu qemu-gdb gdb objdump clean
+.PHONY: all user build qemu qemu-gdb gdb objdump clean
 
 all: build
 
-build:
+user:
+	for dir in ./user/*/; do $(MAKE) -C "$$dir"; done
+
+build: user
 	cargo build $(CARGO_FLAGS)
 
 qemu: build
@@ -31,12 +34,12 @@ qemu-gdb: build
 	@echo "QEMU frozen on tcp:1234 run 'make gdb' in another terminal"
 	$(QEMU) $(QEMUOPTS) -S -s
 
-gdb: PROFILE := debug
+gdb: PROFILE := release
 gdb:
 	$(GDB) -q $(KERNEL) -x kernel.gdb
 
 objdump: build
-	$(TOOLBIN)/llvm-objdump -d $(KERNEL) | less
+	$(TOOLBIN)/llvm-objdump -d $(KERNEL)
 
 clean:
 	cargo clean
