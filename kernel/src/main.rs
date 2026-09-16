@@ -33,6 +33,9 @@ pub extern "C" fn main() -> ! {
 
     static MAIN_STARTED: SpinCell<bool> = SpinCell::new(false);
 
+    // spacing for visibility
+    println!("");
+    
     if r_tp() == 0 {
 
         init_mem_pages();
@@ -65,10 +68,10 @@ pub extern "C" fn main() -> ! {
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     unsafe {
-	force_print(format_args!("KERNEL PANIC!: {} ", _info.message()));
+	force_print(format_args!("\nKERNEL PANIC!\n{}\n", _info.message()));
 
 	if let Some(location) = _info.location() {
-	    force_print(format_args!("fatal error occurred in {} at line {} of kernel src", location.file(), location.line()));
+	    force_print(format_args!("fatal error occurred in {} at line {} of kernel src\n", location.file(), location.line()));
 	}
     }
 
