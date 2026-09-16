@@ -7,6 +7,12 @@ pub fn _print(args: fmt::Arguments) {
     UART.get().write_fmt(args).unwrap();
 }
 
+/// Writes to UART without respecting spinlocks.
+/// Only used for panic information. Use format_args!
+pub unsafe fn force_print(args: fmt::Arguments) {
+    let _ = (*UART.force_take()).write_fmt(args);
+}
+
 #[macro_export]
 macro_rules! print {
     ($($arg:tt)*) => {

@@ -55,6 +55,11 @@
                 cpuid: -1,
                 content: value,
             }
+	}
+	
+	unsafe fn force_take(&mut self) -> &mut T {
+	    self.locked = 1;
+	    &mut self.content
         }
     }
 
@@ -85,6 +90,10 @@
                SpinGuard {cell: self}
            }
         }
+	/// Forcibly takes the spinlock in violate of concurrency safety. Only for use during panic.
+	pub unsafe fn force_take(&self) -> *mut T {
+	    (*self.0.get()).force_take()
+	}
 
     }
 
