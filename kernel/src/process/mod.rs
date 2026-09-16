@@ -1,17 +1,19 @@
 use core::cmp::PartialEq;
-use core::ptr::addr_of;
-use crate::klib::{Handle, KResult};
-use crate::memory::kalloc::{alloc_page};
-use crate::memory::{PAGE_SIZE, TRAMPOLINE};
+use core::ptr::{addr_of, write_bytes};
+use crate::klib::{FromBytes, Handle, KResult};
+use crate::memory::kalloc::{alloc_page, free_page};
+use crate::memory::{PAGE_SIZE, TRAMPOLINE, TRAPFRAME, PROCESS_STACK_BOTTOM};
 use crate::memory::virtual_mem::{Pagetable, KERNEL_PAGETABLE, PTE_R, PTE_U, PTE_W, PTE_X};
 use crate::process::cpu::Cpu;
 use crate::process::ProcessStatus::{Unused, Used};
 use crate::process::spinlock::SpinCell;
+use crate::process::elf::{ElfHeader, ElfProgramHeader};
 use crate::trap::usertrap::{prepare_user_return, trampoline, userret};
 
 pub mod spinlock;
 pub mod cpu;
 pub mod syscall;
+pub mod elf;
 
 pub const NUM_CPU: usize = 3;
 pub const NUM_PROC: usize = 64;
@@ -118,8 +120,10 @@ pub enum ProcessStatus {
 pub struct Process {
     pub pid: usize,
     pub process_status: ProcessStatus,
-    /// Size of the user address space in bytes (page aligned).
+    /// Size of the user address space in bytes (page aligned). Does not include stack.
     pub size: usize,
+    /// Size of the user stack in bytes (page aligned).
+    pub stack_size: usize,
     pub trapframe: Option<Handle<Trapframe>>,
     pub pagetable: Option<Handle<Pagetable>>,
 }
@@ -190,16 +194,32 @@ impl Process {
     }
 
     /// Sets the process as `Unused` and performs related cleanups.
-    fn free(&mut self) -> KResult<()> {
+    fn free(&mut self) {
         // Free the kernel stack in the kernel's pagetable
-        Pagetable::unmap_kernel(self.trapframe().kernel_sp - PAGE_SIZE, true)?;
+        let _ = Pagetable::unmap_kernel(self.trapframe().kernel_sp - PAGE_SIZE, true);
 
+	let size = self.size;
+
+	// unmap & free each data page
+	// note that an elf can put data wherever, not just in a block, so use
+	// operating system specific pte val for freeing later todo
+	let num_pages = size / PAGE_SIZE;
+	for pg in 0..num_pages {
+	    let _ = self.pagetable().unmap(pg * PAGE_SIZE, true);
+	}	
+	
+	// unmap & free each stack page
+	let stack_top = PROCESS_STACK_BOTTOM + PAGE_SIZE - self.stack_size;
+	for pg in 0..(self.stack_size / PAGE_SIZE) {
+	    let _ = self.pagetable().unmap(stack_top + pg * PAGE_SIZE, true);
+	}
+	
         self.pid = usize::MAX;
         self.size = 0;
+	self.stack_size = 0;
         self.process_status = Unused;
         self.trapframe = None;
         self.pagetable = None;
-        Ok(())
     }
 
     const fn empty() -> Process {
@@ -207,6 +227,7 @@ impl Process {
             pid: usize::MAX,
             process_status: Unused,
             size: 0,
+	    stack_size: 0,
             trapframe: None,
             pagetable: None,
         }
@@ -231,47 +252,137 @@ pub static PROCESS_TABLE: [SpinCell<Process>; NUM_PROC] = [const { SpinCell::new
 /// `init`.
 static PID_COUNTER: SpinCell<usize> = SpinCell::new(0);
 
-/// Returns to userspace for the current process after it is forked.
-fn forkret() {
+/// Returns to userspace for the current process after it is spawned.
+fn user_return() -> !{
 
-    let userretfn = unsafe { core::mem::transmute::<usize, fn(usize)>(
+    let userretfn = unsafe { core::mem::transmute::<usize, fn(usize) -> !>(
         TRAMPOLINE + (userret as *const () as usize - trampoline as *const () as usize)
     ) };
 
     userretfn(prepare_user_return())
 }
 
-pub fn run_user_proc_test() -> KResult<()> {
-    unsafe extern "C" {
-        static _initcode_start: u8;
-        static _initcode_end: u8;
-    }
-
+/// Spawns a process given a byte buffer representing an ELF.
+pub fn spawn(img: &[u8]) -> KResult<usize> {
     let idx = Process::alloc()?;
-    let mut proc = PROCESS_TABLE[idx].get();
-    let proc_text = alloc_page()? as *mut u8;
-    let proc_data = alloc_page()? as *mut u8;
-    unsafe {
-        let start = addr_of!(_initcode_start);
-        let len = addr_of!(_initcode_end) as usize - start as usize;
-        core::ptr::copy(start, proc_text, len);
-
-
-        proc.pagetable().map_pages(0, proc_text as usize, PAGE_SIZE, PTE_R | PTE_X | PTE_U)?;
-        proc.pagetable().map_pages(PAGE_SIZE, proc_data as usize, PAGE_SIZE, PTE_R | PTE_W | PTE_U)?;
-        let trapframe_pa = proc.trapframe() as *mut Trapframe as usize;
-        proc.pagetable().map_pages(TRAMPOLINE - PAGE_SIZE, trapframe_pa, PAGE_SIZE, PTE_R | PTE_W)?;
-        proc.pagetable().map_pages(TRAMPOLINE, trampoline as *const () as usize, PAGE_SIZE, PTE_R | PTE_X)?;
-
-
-        proc.trapframe().epc = 0;
-        proc.trapframe().sp = 2 * PAGE_SIZE;
-        proc.size = 2 * PAGE_SIZE;
-        (*Cpu::get_current_cpu()).proc_idx = Some(idx);
+    match elf_to_proc(img, idx) {
+	Ok(_) => {
+	    return Ok(idx)
+	},
+	Err(msg) => {
+	    let mut proc = PROCESS_TABLE[idx].get();
+	    proc.free();
+	    return Err(msg);
+	}
     }
+}
 
-    drop(proc);
-    forkret();
+fn elf_to_proc(img: &[u8], proc_idx: usize) -> KResult<()> {
+    let hdr = ElfHeader::from_bytes(img)?;
+    hdr.valid()?;
 
+    let ph_buf = img.get(hdr.phoff..(
+	hdr.phoff.checked_add(
+	    (hdr.phnum as usize).checked_mul(size_of::<ElfProgramHeader>()).ok_or("spawn elf: ph overflow")?
+	).ok_or("spawn elf: pht overflow")?
+    ));
+    let pht = ElfProgramHeader::into_slice(ph_buf.ok_or("elf: malformed program header")?)?;
+
+    let mut proc = PROCESS_TABLE[proc_idx].get();
+
+    // allocate and map segments (tracking proc size)
+    for eph in pht {
+	if eph.kind != 1 {
+	   continue
+	}
+	if eph.mem_size == 0 {
+	    continue;
+	}
+	if eph.file_size > eph.mem_size {
+	    return Err("spawn: segment's file cannot fit in requested memory");
+	}
+
+	let v_page_addr = (eph.virt_addr / PAGE_SIZE) * PAGE_SIZE; // integer divide rounds down
+	let mut v_page_off = eph.virt_addr % PAGE_SIZE;
+	let num_pages: usize = (v_page_off.checked_add(eph.mem_size).ok_or("spawn elf: overflow")?).div_ceil(PAGE_SIZE);
+	let mut bytes_needed = eph.file_size;
+	let mut file_bytes_copied: usize = 0;
+	
+	for i in 0..num_pages {
+	    let count = (PAGE_SIZE - v_page_off).min(bytes_needed);
+	    
+	    let dp = alloc_page()?;
+	    unsafe {
+		write_bytes(dp as *mut u8, 0, PAGE_SIZE);
+	    }
+	    
+	    let checked_va = v_page_addr.checked_add(i.checked_mul(PAGE_SIZE).ok_or("spawn elf: va_overflow")?).ok_or("spawn elf: va overflow")?;
+	    let mp = proc.pagetable().map_pages(checked_va, dp as usize, PAGE_SIZE, eph.get_perms(true));
+	    if mp.is_err() {
+		free_page(dp)?;
+		return mp;
+	    }
+	    // todo: this will memory leak if not all pages are continuous.
+	    // a better system should be implemented to track all pages that a process owns (honestly just ptr+sz per segment is probably fine)
+	    proc.size += PAGE_SIZE;
+	    
+	    if count > 0 {
+		let off = eph.offset.checked_add(file_bytes_copied).ok_or("spawn elf: overflow")?;
+		if off.checked_add(count).ok_or("spawn elf: overflow")? > img.len() {
+		    return Err("spawn elf: cannot copy bytes past the file end");
+		}
+		let img_src = &img[off..off + count];
+		unsafe {
+		    core::ptr::copy_nonoverlapping(
+			img_src.as_ptr(),
+			(dp as *mut u8).add(v_page_off),
+			count
+		    );
+		}
+		file_bytes_copied += count;
+		bytes_needed -= count;
+	    }
+	    
+	    // offset only applied to the first page
+   	    if i == 0 { v_page_off = 0; }
+	}
+	   
+    }
+	
+    // allocate and map stack (tracking stack size)
+    for i in 0..1 { // 1 pg
+	let dp = alloc_page()?;
+	match proc.pagetable().map_pages(PROCESS_STACK_BOTTOM - i*PAGE_SIZE, dp as usize, PAGE_SIZE, PTE_R | PTE_W | PTE_U) {
+	    Err(msg) => {
+		free_page(dp)?;
+		return Err(msg);
+	    },
+	    Ok(_) => {}
+	}
+	proc.stack_size += PAGE_SIZE;
+    }
+    
+    // map trapframe
+    let trapframe_pa = proc.trapframe() as *mut Trapframe as usize;
+    proc.pagetable().map_pages(TRAPFRAME, trapframe_pa, PAGE_SIZE, PTE_R | PTE_W)?;
+
+    // map trampoline
+    proc.pagetable().map_pages(TRAMPOLINE, trampoline as *const () as usize, PAGE_SIZE, PTE_R | PTE_X)?;
+	
+    proc.trapframe().epc = hdr.entry;
+    proc.trapframe().sp = PROCESS_STACK_BOTTOM + PAGE_SIZE; // bottom of user stack
+    
     Ok(())
+}
+
+/// Runs a process based on its index in the process table.
+pub fn run_proc(idx: usize) -> ! {
+
+    let mut proc = PROCESS_TABLE[idx].get();
+    proc.process_status = ProcessStatus::Running;
+    drop(proc);
+    unsafe {
+	(*Cpu::get_current_cpu()).proc_idx = Some(idx);
+	user_return()
+    }
 }

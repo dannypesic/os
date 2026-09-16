@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "kernel",
     "shared",
-    # user programs get added here e.g. "user/init"
+    "user/init",
 ]
 
 [profile.dev]

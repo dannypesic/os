@@ -12,7 +12,6 @@ SECTIONS
   .text : {
     *(.text.entry)
     *(.text .text.*)
-    *(inittext)
     . = ALIGN(0x1000);
     _trampoline = .;
     *(trampsec)

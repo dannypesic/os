@@ -206,18 +206,29 @@ impl Pagetable {
         w_satp(self.make_satp());
         sfence_vma()
     }
-
-    /// Specifically for the kernel pagetable.
-    ///
+    /// `Pagetable::unmap` specifically for the kernel pagetable.
+    /// 
     /// Unmaps the specific page that `virt_addr` is located in.
     /// `should_free` dictates whether the data page is freed to the
     /// kernel memory allocator.
     pub fn unmap_kernel(virt_addr: usize, should_free: bool) -> KResult<()> {
-        let mut pt = KERNEL_PAGETABLE.get();
-        let pte = pt.as_mut().unwrap().walk(virt_addr, false)?;
+	let mut pt = KERNEL_PAGETABLE.get();
+	let pte = pt.as_mut().unwrap().walk(virt_addr, false)?;
+	let pa = unsafe { (*pte).to_phys_addr() };
+	unsafe { (*pte).value = 0; }
+        sfence_vma();
+        if should_free { free_page(pa as *mut [u8; PAGE_SIZE])?; }
+        Ok(())
+
+    }
+
+    /// Unmaps the specific page that `virt_addr` is located in.
+    /// `should_free` dictates whether the data page is freed to the
+    /// kernel memory allocator.
+    pub fn unmap(&mut self, virt_addr: usize, should_free: bool) -> KResult<()> {
+        let pte = self.walk(virt_addr, false)?;
         let pa = unsafe { (*pte).to_phys_addr() };
         unsafe { (*pte).value = 0; }
-        sfence_vma();
         if should_free { free_page(pa as *mut [u8; PAGE_SIZE])?; }
         Ok(())
     }
