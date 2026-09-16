@@ -1,5 +1,5 @@
 use core::cmp::PartialEq;
-use core::ptr::{addr_of, write_bytes};
+use core::ptr::write_bytes;
 use crate::klib::{FromBytes, Handle, KResult};
 use crate::memory::kalloc::{alloc_page, free_page};
 use crate::memory::{PAGE_SIZE, TRAMPOLINE, TRAPFRAME, PROCESS_STACK_BOTTOM};
