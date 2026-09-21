@@ -1,9 +1,6 @@
 /target
-plans.md
-.idea
 *.o
 *.bin
-journal.md
 .DS_Store
 */.DS_Store
 archive
