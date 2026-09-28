@@ -105,7 +105,6 @@ pub fn sfence_vma() {
     }
 }
 
-
 #[inline]
 pub fn w_pmpaddr0(addr: usize) {
     unsafe {
@@ -281,12 +280,11 @@ const SSTATUS_SIE: usize = 1 << 1; // Supervisor Interrupt Enable
 #[inline]
 pub fn intr_get() -> bool {
     let x: usize = r_sstatus();
-     (x & SSTATUS_SIE) != 0
+    (x & SSTATUS_SIE) != 0
 }
 
-
 /// Enabled interrupts.
-/// 
+///
 /// # Safety
 /// Must not be called while a lock is held in the given hart.
 /// This could cause a deadlock, so ensure that all `SpinGuard`s

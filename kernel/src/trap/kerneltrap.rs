@@ -17,20 +17,19 @@ pub extern "C" fn kerneltrap() {
     let scause: usize = r_scause();
 
     match trap_cause(scause) {
-        KInterruptType::Timer => {
-        }
+        KInterruptType::Timer => {}
         KInterruptType::Device => {
             println!("Device Interrupt!");
         }
         KInterruptType::Unknown => {
             println!("Unknown Interrupt! {}", scause);
-            if scause == 9 { // ecall for testing
+            if scause == 9 {
+                // ecall for testing
                 println!("Let me increment your sepc (you are welcome).");
                 w_sepc(r_sepc() + 4);
             }
         }
     }
-
 }
 
 enum KInterruptType {
@@ -39,7 +38,6 @@ enum KInterruptType {
     Unknown,
 }
 fn trap_cause(scause: usize) -> KInterruptType {
-
     // Timer interrupt
     if scause == 0x8000000000000005 {
         w_stimecmp(r_time() + crate::boot::TIMER_INTR_RATE);
@@ -47,7 +45,7 @@ fn trap_cause(scause: usize) -> KInterruptType {
     }
     // External device
     if scause == 0x8000000000000009 {
-        return KInterruptType::Device
+        return KInterruptType::Device;
     }
 
     KInterruptType::Unknown

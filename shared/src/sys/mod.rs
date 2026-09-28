@@ -10,23 +10,21 @@ pub const SYS_PRINTSTR: usize = 1;
 /// Uses the image pointer and the size in bytes.
 pub const SYS_SPAWN: usize = 2;
 
-/// Prints a string to UART. 
+/// Prints a string to UART.
 pub fn printstr(msg: &str) {
     unsafe {
-	let _ = syscall!(
-	    SYS_PRINTSTR,
-	    msg.as_bytes().as_ptr() as usize,
-	    msg.as_bytes().len());
+        let _ = syscall!(
+            SYS_PRINTSTR,
+            msg.as_bytes().as_ptr() as usize,
+            msg.as_bytes().len()
+        );
     }
 }
 
 /// Exits the process using the given exit code.
 pub fn exit(code: usize) -> ! {
     unsafe {
-	let _ = syscall!(
-	    SYS_EXIT,
-	    code
-	);
+        let _ = syscall!(SYS_EXIT, code);
     }
     loop {} //precaution
 }
@@ -34,11 +32,7 @@ pub fn exit(code: usize) -> ! {
 /// Spanws a process from the file image in memory.
 pub fn spawn_mem(img: &[u8]) {
     unsafe {
-	let _ = syscall!(
-	    SYS_SPAWN,
-	    img.as_ptr() as usize,
-	    img.len()
-	);
+        let _ = syscall!(SYS_SPAWN, img.as_ptr() as usize, img.len());
     }
 }
 
@@ -62,7 +56,7 @@ macro_rules! syscall {
 	    ret
 	}
     };
-    
+
     ($num:expr, $a0:expr, $a1:expr) => {
 	{
 	    let ret: usize;
@@ -94,7 +88,7 @@ macro_rules! syscall {
 	    ret
 	}
     };
-    
+
     ($num:expr, $a0:expr, $a1:expr, $a2:expr, $a3:expr, $a4:expr, $a5:expr) => {
 	{
 	    let ret: usize;

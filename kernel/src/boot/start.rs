@@ -1,28 +1,31 @@
-use core::arch::asm;
-use crate::arch::riscv::{r_mstatus, w_mstatus, w_mepc, w_satp, w_pmpaddr0, w_pmpcfg0, w_medeleg, w_mideleg, w_sie, r_sie, r_mhartid, w_tp, r_menvcfg, w_menvcfg, w_stimecmp, r_time, r_mcounteren, w_mcounteren};
+use crate::arch::riscv::{
+    r_mcounteren, r_menvcfg, r_mhartid, r_mstatus, r_sie, r_time, w_mcounteren, w_medeleg,
+    w_menvcfg, w_mepc, w_mideleg, w_mstatus, w_pmpaddr0, w_pmpcfg0, w_satp, w_sie, w_stimecmp,
+    w_tp,
+};
 use crate::boot::TIMER_INTR_RATE;
 use crate::process::NUM_CPU;
+use core::arch::asm;
 
 #[unsafe(no_mangle)]
-pub static mut KERNEL_STACK_BASE: [u8; 4096*NUM_CPU] = [0; 4096*NUM_CPU];
+pub static mut KERNEL_STACK_BASE: [u8; 4096 * NUM_CPU] = [0; 4096 * NUM_CPU];
 
 /// Early boot sequence. Grants permissions from `M` to `S` then jumps to `main()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn start() -> ! {
-
     let mut mpp: usize = r_mstatus();
-    mpp &= !(3 << 11);      // clears MPP bits [12:11]
-    mpp |= 1 << 11;         // sets MPP bits to 01 (supervisor)
-    w_mstatus(mpp);         // mret jumps to S mode
+    mpp &= !(3 << 11); // clears MPP bits [12:11]
+    mpp |= 1 << 11; // sets MPP bits to 01 (supervisor)
+    w_mstatus(mpp); // mret jumps to S mode
 
     let rust_main: unsafe extern "C" fn() -> ! = crate::main;
-    w_mepc(rust_main as usize);     // mret jumps to main()
+    w_mepc(rust_main as usize); // mret jumps to main()
 
-    w_satp(0);      // disable paging
+    w_satp(0); // disable paging
 
     // Supervisor Interrupt Enable
-    let sie_seie: usize = 1 << 9;       // external interrupt enable
-    let sie_stie: usize = 1 << 5;       // timer interrupt enable
+    let sie_seie: usize = 1 << 9; // external interrupt enable
+    let sie_stie: usize = 1 << 5; // timer interrupt enable
 
     // delegate all interrupts and exceptions to supervisor mode.
     w_medeleg(0xffff);
@@ -32,17 +35,18 @@ pub extern "C" fn start() -> ! {
     // physical memory protection config: give S all physical memory
     w_pmpaddr0(0x3fffffffffffff);
     w_pmpcfg0(0xf);
-    
 
     // enable timer interrupts
-    w_menvcfg(r_menvcfg() | (1 << 63));     // enable stimecmp
-    w_mcounteren(r_mcounteren() | 2);       // allow S to use stimecmp and time
+    w_menvcfg(r_menvcfg() | (1 << 63)); // enable stimecmp
+    w_mcounteren(r_mcounteren() | 2); // allow S to use stimecmp and time
     w_stimecmp(r_time() + TIMER_INTR_RATE); // create first timer interrupt
 
     let id: usize = r_mhartid();
-    w_tp(id);       // store hart id in tp
+    w_tp(id); // store hart id in tp
 
-    unsafe { asm!("mret"); }
+    unsafe {
+        asm!("mret");
+    }
 
     loop {
         unsafe { asm!("wfi") }; // should never happen

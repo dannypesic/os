@@ -1,23 +1,21 @@
-use crate::memory::{end, MEM_END, PAGE_SIZE};
-use crate::process::spinlock::{SpinCell};
 use crate::klib::KResult;
+use crate::memory::{end, MEM_END, PAGE_SIZE};
+use crate::process::spinlock::SpinCell;
 
 #[repr(C)]
 struct RunPage {
-    next: *mut RunPage
+    next: *mut RunPage,
 }
 
 struct KernelMemory {
     next: *mut RunPage,
-    free_pages: usize
+    free_pages: usize,
 }
 
-static KERNEL_MEMORY: SpinCell<KernelMemory> = SpinCell::new(
-    KernelMemory {
-        next: 0 as *mut RunPage,
-        free_pages: 0
-    }
-);
+static KERNEL_MEMORY: SpinCell<KernelMemory> = SpinCell::new(KernelMemory {
+    next: 0 as *mut RunPage,
+    free_pages: 0,
+});
 
 pub fn init_mem_pages() {
     unsafe {
@@ -39,17 +37,15 @@ pub fn init_mem_pages() {
     }
 }
 
-/// Frees a page obtained from `alloc_page()`, returning it to the kernel. 
+/// Frees a page obtained from `alloc_page()`, returning it to the kernel.
 /// Fails if `page` is not page aligned, beyond max memory address, or
 /// inside of kernel data.
-pub fn free_page(page: *mut [u8; PAGE_SIZE]) -> KResult<()>{
+pub fn free_page(page: *mut [u8; PAGE_SIZE]) -> KResult<()> {
     let addr = page as *const u8;
     unsafe {
-        if (
-            addr as usize % PAGE_SIZE != 0) ||
-            (addr < core::ptr::addr_of!(end) ||
-                addr as usize >= MEM_END
-            ) {
+        if (addr as usize % PAGE_SIZE != 0)
+            || (addr < core::ptr::addr_of!(end) || addr as usize >= MEM_END)
+        {
             return Err("invalid page address used for free_page()");
         }
 
@@ -66,9 +62,9 @@ pub fn free_page(page: *mut [u8; PAGE_SIZE]) -> KResult<()>{
 /// Allocates a 4096 byte memory page.
 /// `free_page()` must be called when done to prevent a memory leak.
 /// The returning address is a kernel virtual address.
-/// 
+///
 /// The returned pointer is guaranteed to be non-null.
-pub fn alloc_page() -> KResult<*mut [u8; PAGE_SIZE]>{
+pub fn alloc_page() -> KResult<*mut [u8; PAGE_SIZE]> {
     unsafe {
         let mut kernel_mem = KERNEL_MEMORY.get();
         let ret = kernel_mem.next;

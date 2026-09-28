@@ -5,6 +5,6 @@ fn main() {
 
     // `-T<script>` tells the linker to use kernel/kernel.ld rather than default
     println!("cargo:rustc-link-arg=-T{dir}/kernel.ld");
-    
+
     println!("cargo:rerun-if-changed={dir}/kernel.ld");
 }

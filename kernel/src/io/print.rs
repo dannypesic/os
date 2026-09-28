@@ -1,7 +1,7 @@
 //! Helper for `print!()` and `println!()` over UART.
 //! Macros require crate::print::_print to be imported.
-use core::fmt::{self, Write};
 use crate::io::uart::UART;
+use core::fmt::{self, Write};
 
 pub fn _print(args: fmt::Arguments) {
     UART.get().write_fmt(args).unwrap();

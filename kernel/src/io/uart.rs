@@ -1,7 +1,7 @@
 //! A minimal driver for the QEMU `virt` machine's 16550A UART (serial port).
 
+use crate::process::spinlock::SpinCell;
 use core::fmt;
-use crate::process::spinlock::{SpinCell};
 
 pub struct Uart;
 

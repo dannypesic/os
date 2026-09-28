@@ -1,9 +1,9 @@
 #![no_std]
 
-pub mod sys;
 pub mod mem;
+pub mod sys;
 
-use core::arch::{global_asm};
+use core::arch::global_asm;
 
 global_asm!(include_str!("arch/riscv64/start.S"));
 
@@ -16,7 +16,7 @@ macro_rules! main {
 		$crate::sys::exit(101);
 	    }
 	}
-	
+
 	#[unsafe(no_mangle)]
 	pub extern "C" fn main() -> i32 {
 	    {

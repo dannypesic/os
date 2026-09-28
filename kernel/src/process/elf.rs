@@ -1,4 +1,7 @@
-use crate::{klib::{FromBytes, KResult}, memory::virtual_mem::{PTE_R, PTE_W, PTE_X, PTE_U}};
+use crate::{
+    klib::{FromBytes, KResult},
+    memory::virtual_mem::{PTE_R, PTE_U, PTE_W, PTE_X},
+};
 
 #[repr(C)]
 pub struct ElfIdent {
@@ -70,29 +73,29 @@ unsafe impl FromBytes for ElfHeader {}
 
 impl ElfHeader {
     pub fn valid(&self) -> KResult<()> {
-	// does the magic match?
-	if self.ident.magic0 != 0x7f
-	    || self.ident.magic1 != 0x45
-	    || self.ident.magic2 != 0x4C
-	    || self.ident.magic3 != 0x46
-	{
-	    return Err("tried spawning a non-ELF")
-	}
+        // does the magic match?
+        if self.ident.magic0 != 0x7f
+            || self.ident.magic1 != 0x45
+            || self.ident.magic2 != 0x4C
+            || self.ident.magic3 != 0x46
+        {
+            return Err("tried spawning a non-ELF");
+        }
 
-	// locking to LE for now...
-	if self.ident.class != 2 {
-	    return Err("elf: invalid class")
-	}
+        // locking to LE for now...
+        if self.ident.class != 2 {
+            return Err("elf: invalid class");
+        }
 
-	if self.file_type != 2 {
-	    return Err("elf: cannot spawn a non-executable")
-	}
+        if self.file_type != 2 {
+            return Err("elf: cannot spawn a non-executable");
+        }
 
-	if self.version != 1 {
-	    return Err("elf: cannot spawn an elf with invalid version")
-	}	
+        if self.version != 1 {
+            return Err("elf: cannot spawn an elf with invalid version");
+        }
 
-	Ok(())
+        Ok(())
     }
 }
 
@@ -114,31 +117,31 @@ pub struct ElfProgramHeader {
     pub file_size: usize,
     /// The number of bytes this section needs in memory
     pub mem_size: usize,
-    /// - 0 or 1: No alignment needed 
+    /// - 0 or 1: No alignment needed
     /// - _: `virt_addr` must be congruent to `offset` under mod `align`.
     /// Note that _ must be a power of two.
-    pub align: usize
+    pub align: usize,
 }
 
 unsafe impl FromBytes for ElfProgramHeader {}
 
 impl ElfProgramHeader {
     pub fn get_perms(&self, is_user: bool) -> usize {
-	let mut result: usize = 0;
+        let mut result: usize = 0;
 
-	if self.flags & 1u32 != 0 {
-	    result |= PTE_X;
-	}
-	if self.flags & (1u32 << 1) != 0 {
-	    result |= PTE_W;
-	}
-	if self.flags & (1u32 << 2) != 0 {
-	    result |= PTE_R
-	}
-	if is_user {
-	    result |= PTE_U
-	}
-	
-	result
+        if self.flags & 1u32 != 0 {
+            result |= PTE_X;
+        }
+        if self.flags & (1u32 << 1) != 0 {
+            result |= PTE_W;
+        }
+        if self.flags & (1u32 << 2) != 0 {
+            result |= PTE_R
+        }
+        if is_user {
+            result |= PTE_U
+        }
+
+        result
     }
 }
