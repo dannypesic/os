@@ -1,8 +1,9 @@
 use crate::arch::riscv::{intr_off, r_scause, r_sepc, r_sstatus, r_time, r_tp, w_sepc, w_sstatus, w_stimecmp, w_stvec};
 use crate::memory::TRAMPOLINE;
 use crate::println;
+use crate::process::cpu::Cpu;
 use crate::trap::kerneltrap::kernel_trap_handler_install;
-use crate::process::{Process};
+use crate::process::{Process, ProcessStatus, context_switch};
 use crate::process::syscall::syscall;
 
 unsafe extern "C" {
@@ -43,7 +44,7 @@ pub fn user_trap() -> usize {
 
     match scause {
         8 => {
-            {
+           { 
                 let mut proc = Process::current().get();
                 println!("user trap syscall");
                 proc.trapframe().epc += 4; // increment past ecall
@@ -52,7 +53,16 @@ pub fn user_trap() -> usize {
         }
         0x8000000000000005 => {
             w_stimecmp(r_time() + crate::boot::TIMER_INTR_RATE);
-            // timer interrupt, give to scheduler later
+	    println!("tint");
+	    let proc_cell = Process::current();
+	 
+	    unsafe {
+		let proc = proc_cell.manually_acquire();
+		(*proc).process_status = ProcessStatus::Runnable;
+		context_switch(&raw mut (*proc).context, &raw const (*Cpu::get_current_cpu()).context);
+		proc_cell.manually_release();
+	    }
+            
         }
         _ => {
             // todo

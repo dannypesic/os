@@ -1,6 +1,7 @@
 #![no_std]
 
 pub mod sys;
+pub mod mem;
 
 use core::arch::{global_asm};
 

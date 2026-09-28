@@ -1,65 +1,69 @@
-    use core::arch::asm;
     use core::cell::UnsafeCell;
+    use core::hint;
     use core::ops::{Deref, DerefMut};
+    use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use crate::process::cpu::Cpu;
 
 
     struct Spinlock<T> {
-        locked: u32,
-        cpuid: isize,
+        locked: AtomicBool,
+        cpuid: AtomicUsize,
         content: T
     }
 
     impl<T> Spinlock<T> {
-        pub fn acquire(&mut self) {
+        fn acquire(&self) {
             Cpu::push_off();
-            if self.cpuid == Cpu::get_current_cpuid() as isize {
+            if self.cpuid.load(Ordering::Relaxed) == Cpu::get_current_cpuid() {
                 panic!("hart {} attempted acquiring its own spinlock!", Cpu::get_current_cpuid());
             }
-            let mut result: u32;
-            loop {
-                unsafe {
-                    asm!(
-                    "amoswap.w.aq {}, {}, ({})",
-                    out(reg) result,
-                    in(reg) 1,
-                    in(reg) &(self.locked) as *const u32,
-                    );
-                }
-                if result == 0 { break; }
+	    loop {
+		if !self.locked.swap(true, Ordering::Acquire) { // breaks when f->t
+		    break;
+		}
+
+		hint::spin_loop();
             }
 
-            self.cpuid = Cpu::get_current_cpuid() as isize;
+            self.cpuid.store(Cpu::get_current_cpuid(), Ordering::Relaxed);
         }
 
-        pub fn release(&mut self) {
-            if self.cpuid != Cpu::get_current_cpuid() as isize {
+	fn try_aqcuire(&self) -> Option<()> {
+	    Cpu::push_off();
+	    match self.locked.swap(true, Ordering::Acquire) {
+		false => {
+		    self.cpuid.store(Cpu::get_current_cpuid(), Ordering::Relaxed);
+		    return Some(());
+		},
+		true => {
+		    Cpu::pop_off();
+		    return None;
+		}
+	    }
+	}
+
+        fn release(&self) {
+            if self.cpuid.load(Ordering::Relaxed) != Cpu::get_current_cpuid() {
                 panic!("hart {} attempted releasing hart {}'s spinlock!",
                        Cpu::get_current_cpuid(),
-                       self.cpuid
+                       self.cpuid.load(Ordering::Relaxed)
                 )
             }
-            self.cpuid = -1;
-            unsafe {
-                asm!(
-                "amoswap.w.rl x0, x0, ({})",
-                in(reg)  &(self.locked) as *const u32
-                );
-            }
+            self.cpuid.store(usize::MAX, Ordering::Relaxed);
+            self.locked.store(false, Ordering::Release);
             Cpu::pop_off();
         }
 
-        pub const fn new(value: T) -> Spinlock<T> {
+        const fn new(value: T) -> Spinlock<T> {
             Spinlock {
-                locked: 0,
-                cpuid: -1,
+                locked: AtomicBool::new(false),
+                cpuid: AtomicUsize::new(usize::MAX),
                 content: value,
             }
 	}
 	
-	unsafe fn force_take(&mut self) -> &mut T {
-	    self.locked = 1;
-	    &mut self.content
+	unsafe fn force_take(&self) -> *mut T {
+	    &self.content as *const T as *mut T
         }
     }
 
@@ -90,6 +94,58 @@
                SpinGuard {cell: self}
            }
         }
+
+	/// Tries acquiring the lock once, returning `None` if it is already held.
+	/// Does not spin. Doesn't panic if a hart tries acquiring its own lock since
+	/// no infinite spin occurs.
+	pub fn try_get(&self) -> Option<SpinGuard<'_, T>> {
+	    unsafe {
+		match (*self.0.get()).try_aqcuire() {
+		    Some(_) => {
+			return Some(SpinGuard {cell: self})
+		    },
+		    None => {
+			return None;
+		    }
+		}
+	    }
+	}
+
+	/// Manually acquires the spinlock without SpinGuard RAII.
+	/// Must be manually released after use.
+	pub unsafe fn manually_acquire(&self) -> *mut T {
+	    let sl = self.0.get();
+	    unsafe {
+		(*sl).acquire();
+		&raw mut (*sl).content
+	    }
+	}
+
+	/// Tries manually acquiring the spinlock without SpinGuard RAII.
+	/// If the lock is acquired, the function returns a Some, and
+	/// the lock must be manually freed after use.
+	pub unsafe fn try_manually_acquire(&self) -> Option<*mut T> {
+	    let sl = self.0.get();
+	    unsafe {
+		match (*sl).try_aqcuire() {
+		    Some(_) => {
+			Some(&raw mut (*sl).content)
+		    },
+		    None => {
+			return None;
+		    }
+		}
+	    }
+	}
+
+	/// Manually releases the spinlock given that the current hart
+	/// is already holding the lock, bypassing the SpinGuard.
+	pub unsafe fn manually_release(&self) {
+	    unsafe {
+		(*self.0.get()).release()
+	    }
+	}
+	
 	/// Forcibly takes the spinlock in violate of concurrency safety. Only for use during panic.
 	pub unsafe fn force_take(&self) -> *mut T {
 	    (*self.0.get()).force_take()

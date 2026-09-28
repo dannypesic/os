@@ -1,0 +1,12 @@
+[package]
+name = "child_test"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+shared = { path = "../../shared" }
+
+[[bin]]
+name = "child_test"
+test = false
+bench = false

@@ -9,13 +9,15 @@ pub mod memory;
 pub mod klib;
 
 use crate::io::print::{_print, force_print};
+use crate::process::cpu::Cpu;
+use crate::process::scheduler::scheduler;
 
-use core::arch::{asm, global_asm};
+use core::arch::global_asm;
 use core::panic::PanicInfo;
 use crate::arch::riscv::{r_tp};
 use crate::memory::kalloc::{init_mem_pages};
 use crate::memory::virtual_mem::{kvm_init, kvm_init_hart};
-use crate::process::{run_proc, spawn};
+use crate::process::{PROCESS_TABLE, ProcessStatus, spawn};
 use crate::process::spinlock::SpinCell;
 use crate::trap::kerneltrap::kernel_trap_handler_install;
 use crate::klib::AlignedBuffer;
@@ -24,6 +26,7 @@ use crate::klib::AlignedBuffer;
 global_asm!(include_str!("boot/entry.S"));
 global_asm!(include_str!("trap/kernelvec.S"));
 global_asm!(include_str!("trap/trampoline.S"));
+global_asm!(include_str!("process/context_switch.S"));
 
 /// The initial Rust code called from entry.S, handling the kernel.
 /// `#[no_mangle]` keeps name as exactly `main` and `extern "C"` gives
@@ -43,24 +46,31 @@ pub extern "C" fn main() -> ! {
         kvm_init_hart();
         kernel_trap_handler_install();
 
-        *MAIN_STARTED.get() = true;
-
-	let init_img = AlignedBuffer(*include_bytes!("../../target/riscv64gc-unknown-none-elf/release/init")); // todo use a macro instead of hardcoding
-	let pidx = spawn(init_img.as_slice()).unwrap();
-	println!("Executing init...");
-	run_proc(pidx);
+        static INIT_IMG: AlignedBuffer<{ include_bytes!("../../target/riscv64gc-unknown-none-elf/release/init").len() }> = AlignedBuffer(*include_bytes!("../../target/riscv64gc-unknown-none-elf/release/init")); // todo use a macro instead of hardcoding
+	let initpid = spawn(INIT_IMG.as_slice()).unwrap();
+	unsafe {
+	    (*Cpu::get_current_cpu()).proc_idx = Some(initpid)
+	};
+	{
+	    PROCESS_TABLE[initpid].get().process_status = ProcessStatus::Runnable;
+	    *MAIN_STARTED.get() = true;
+	}
+	unsafe {
+	    scheduler();
+	}
+	
     } else {
         loop {
             if *MAIN_STARTED.get() == true { break; }
         }
         kvm_init_hart();
         kernel_trap_handler_install();
-
+	unsafe {
+	    scheduler();
+	}
+	
     }
 
-    loop {
-        unsafe { asm!("wfi") };
-    }
 }
 
 

@@ -4,6 +4,7 @@ members = [
     "kernel",
     "shared",
     "user/init",
+    "user/child_test",
 ]
 
 [profile.dev]

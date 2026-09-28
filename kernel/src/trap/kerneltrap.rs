@@ -23,7 +23,7 @@ pub extern "C" fn kerneltrap() {
             println!("Device Interrupt!");
         }
         KInterruptType::Unknown => {
-            println!("Unknown Interrupt!");
+            println!("Unknown Interrupt! {}", scause);
             if scause == 9 { // ecall for testing
                 println!("Let me increment your sepc (you are welcome).");
                 w_sepc(r_sepc() + 4);

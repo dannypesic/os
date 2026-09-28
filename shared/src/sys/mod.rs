@@ -6,6 +6,10 @@ pub const SYS_EXIT: usize = 0;
 /// todo lf docs
 pub const SYS_PRINTSTR: usize = 1;
 
+/// Spawns a new process from a file image in memory.
+/// Uses the image pointer and the size in bytes.
+pub const SYS_SPAWN: usize = 2;
+
 /// Prints a string to UART. 
 pub fn printstr(msg: &str) {
     unsafe {
@@ -25,6 +29,17 @@ pub fn exit(code: usize) -> ! {
 	);
     }
     loop {} //precaution
+}
+
+/// Spanws a process from the file image in memory.
+pub fn spawn_mem(img: &[u8]) {
+    unsafe {
+	let _ = syscall!(
+	    SYS_SPAWN,
+	    img.as_ptr() as usize,
+	    img.len()
+	);
+    }
 }
 
 /// Triggers a system call with the given syscall number and any arguments.

@@ -14,9 +14,54 @@ pub mod spinlock;
 pub mod cpu;
 pub mod syscall;
 pub mod elf;
+pub mod scheduler;
 
 pub const NUM_CPU: usize = 3;
 pub const NUM_PROC: usize = 64;
+
+#[repr(C)]
+#[derive(Clone)]
+pub struct Context {
+    pub ra: usize,     // 0
+    pub sp: usize,     // 8
+    pub s0: usize,     // 16
+    pub s1: usize,     // 24
+    pub s2: usize,     // 32
+    pub s3: usize,     // 40
+    pub s4: usize,     // 48
+    pub s5: usize,     // 56
+    pub s6: usize,     // 64
+    pub s7: usize,     // 72
+    pub s8: usize,     // 80
+    pub s9: usize,     // 88
+    pub s10: usize,    // 96
+    pub s11: usize,    // 104
+}
+
+unsafe extern "C" {
+   pub unsafe fn context_switch(old: *mut Context, new: *const Context);
+}
+
+impl Context {
+    const fn empty() -> Context {
+	Context {
+	    ra: 0,
+	    sp: 0,
+	    s0: 0,
+	    s1: 0,
+	    s2: 0,
+	    s3: 0,
+	    s4: 0,
+	    s5: 0,
+	    s6: 0,
+	    s7: 0,
+	    s8: 0,
+	    s9: 0,
+	    s10: 0,
+	    s11: 0,
+	}
+    }
+}
 
 #[repr(C)]
 pub struct Trapframe {
@@ -126,6 +171,7 @@ pub struct Process {
     pub stack_size: usize,
     pub trapframe: Option<Handle<Trapframe>>,
     pub pagetable: Option<Handle<Pagetable>>,
+    pub context: Context,
 }
 
 impl Process {
@@ -151,43 +197,53 @@ impl Process {
     fn alloc() -> KResult<usize> {
 
         for (idx, proc_cell) in PROCESS_TABLE.iter().enumerate() {
-            let mut proc = proc_cell.get();
-            if proc.process_status == Unused {
+            match proc_cell.try_get() {
+		None => { continue; },
+		Some(mut proc) => {
 
-                let proc_kstack_start = alloc_page()? as usize;
-                // Map to top of kernel memory in between guard pages based on idx
-                let kstack_map_addr = TRAMPOLINE - ((3 + 2*idx) * PAGE_SIZE);
+		    if proc.process_status == Unused {
 
-                // Note: this will `Err("map_pages: remap")` if the old kernel stack hasn't already been
-                // unmapped and freed, which should be called on the destructor that turns a process `Unused`.
-                KERNEL_PAGETABLE.get().as_mut().unwrap().map_pages(kstack_map_addr, proc_kstack_start, PAGE_SIZE, PTE_R | PTE_W)?;
+			let proc_kstack_start = alloc_page()? as usize;
+			// Map to top of kernel memory in between guard pages based on idx
+			let kstack_map_addr = TRAMPOLINE - ((3 + 2*idx) * PAGE_SIZE);
+			
+			// Note: this will `Err("map_pages: remap")` if the old kernel stack hasn't already been
+			// unmapped and freed, which should be called on the destructor that turns a process `Unused`.
+			KERNEL_PAGETABLE.get().as_mut().unwrap().map_pages(kstack_map_addr, proc_kstack_start, PAGE_SIZE, PTE_R | PTE_W)?;
+			
+			// SAFETY: `proc_kstack_start` is a pointer cast to a usize. The process'
+			// kernel stack should be one page, so `proc_kstack_start + PAGE_SIZE` is
+			// the address of its top. This page is mapped above, satisfying `Trapframe::new`.
+			let trapframe = Handle::new(
+			    unsafe {
+				Trapframe::new(kstack_map_addr + PAGE_SIZE)
+			    }
+			)?;
 
-                // SAFETY: `proc_kstack_start` is a pointer cast to a usize. The process'
-                // kernel stack should be one page, so `proc_kstack_start + PAGE_SIZE` is
-                // the address of its top. This page is mapped above, satisfying `Trapframe::new`.
-                let trapframe = Handle::new(
-                    unsafe {
-                        Trapframe::new(kstack_map_addr + PAGE_SIZE)
-                    }
-                )?;
+			proc.context.sp = kstack_map_addr + PAGE_SIZE;
+			proc.context.ra = user_return as *const () as usize;
 
-                // Allocate user pagetable.
-                // SAFETY: the pagetable must be fully zeroed: its initialized
-                // form is being zeroed.
-                let pagetable = unsafe {
-                    Handle::<Pagetable>::new_zeroed()?
-                };
+			// Allocate user pagetable.
+			// SAFETY: the pagetable must be fully zeroed: its initialized
+			// form is being zeroed.
+			let pagetable = unsafe {
+			    Handle::<Pagetable>::new_zeroed()?
+			};
 
-                proc.pid = Process::alloc_pid();
-                proc.process_status = Used;
-                proc.size = 0;
-                proc.trapframe = Some(trapframe);
-                proc.pagetable = Some(pagetable);
+			proc.pid = Process::alloc_pid();
+			proc.process_status = Used;
+			proc.size = 0;
+			proc.trapframe = Some(trapframe);
+			proc.pagetable = Some(pagetable);
 
-                return Ok(
-                    idx
-                );
-            }
+			return Ok(
+			    idx
+			);
+		    }
+
+		}
+	    }
+            
         }
 
         Err("Could not find an Unused process in the process table while allocating.")
@@ -230,6 +286,7 @@ impl Process {
 	    stack_size: 0,
             trapframe: None,
             pagetable: None,
+	    context: Context::empty()
         }
     }
 
@@ -252,9 +309,17 @@ pub static PROCESS_TABLE: [SpinCell<Process>; NUM_PROC] = [const { SpinCell::new
 /// `init`.
 static PID_COUNTER: SpinCell<usize> = SpinCell::new(0);
 
-/// Returns to userspace for the current process after it is spawned.
-fn user_return() -> !{
+/// Returns to userspace for the current process on the CPU.
+/// Its lock in the process table must be manually acquired.
+pub fn user_return() -> ! {
 
+    let idx = unsafe {
+	(*Cpu::get_current_cpu()).proc_idx.unwrap()
+    };
+
+    unsafe {
+	PROCESS_TABLE[idx].manually_release();
+    }
     let userretfn = unsafe { core::mem::transmute::<usize, fn(usize) -> !>(
         TRAMPOLINE + (userret as *const () as usize - trampoline as *const () as usize)
     ) };
@@ -263,6 +328,7 @@ fn user_return() -> !{
 }
 
 /// Spawns a process given a byte buffer representing an ELF.
+/// Returns the process' index in the process table.
 pub fn spawn(img: &[u8]) -> KResult<usize> {
     let idx = Process::alloc()?;
     match elf_to_proc(img, idx) {
@@ -375,7 +441,7 @@ fn elf_to_proc(img: &[u8], proc_idx: usize) -> KResult<()> {
     Ok(())
 }
 
-/// Runs a process based on its index in the process table.
+/// Runs a process based on its index in the process table. // todo delete 
 pub fn run_proc(idx: usize) -> ! {
 
     let mut proc = PROCESS_TABLE[idx].get();

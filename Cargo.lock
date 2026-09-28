@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "child_test"
+version = "0.1.0"
+dependencies = [
+ "shared",
+]
+
+[[package]]
 name = "init"
 version = "0.1.0"
 dependencies = [

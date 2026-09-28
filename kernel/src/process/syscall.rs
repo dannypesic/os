@@ -1,5 +1,8 @@
+use crate::memory::PAGE_SIZE;
+use crate::memory::kalloc::alloc_page;
 use crate::println;
-use crate::process::{Process, ProcessStatus};
+use crate::process::cpu::Cpu;
+use crate::process::{PROCESS_TABLE, Process, ProcessStatus, context_switch, spawn};
 use shared::sys;
 
 pub fn syscall() {
@@ -15,6 +18,9 @@ pub fn syscall() {
 	sys::SYS_PRINTSTR => {
 	    printstr();
 	},
+	sys::SYS_SPAWN => {
+	    user_spawn();
+	}, 
 	_ => {
 	    println!("Unknown syscall: {}", num);
 	}
@@ -22,13 +28,17 @@ pub fn syscall() {
     }
 }
 /// `shared::sys::SYS_EXIT`
-fn proc_exit() {
-    let mut proc = Process::current().get();
-    if proc.pid == 1 {
-	panic!("init attempted to exit!");
-    }
-    proc.process_status = ProcessStatus::Exited(proc.trapframe().a1);
-    proc.free();
+fn proc_exit() {    
+     
+    unsafe {
+	let proc = Process::current().manually_acquire();
+	if (*proc).pid == 1 {
+	    panic!("init attempted to exit!");
+	}
+	(*proc).process_status = ProcessStatus::Exited((*proc).trapframe().a0);
+	println!("{} exiting with code {}", (*proc).pid, (*proc).trapframe().a0);
+	context_switch(&raw mut (*proc).context, &raw const (*Cpu::get_current_cpu()).context);
+    }    
 }
 
 /// `shared::sys::SYS_PRINTSTR`
@@ -47,5 +57,46 @@ fn printstr() {
 	Err(msg) => {
 	    println!("copy_in failed in syscall: {}", msg);
 	} 
+    }
+}
+
+/// `shared::sys::SYS_SPAWN`
+fn user_spawn() {
+    let mut proc = Process::current().get();
+    let img_ptr = proc.trapframe().a0;
+    let len = proc.trapframe().a1;
+    if len >= PAGE_SIZE {
+	proc.trapframe().a0 = 1;
+	println!("spawned too long");
+	return;
+    }
+    let pg = alloc_page();
+    if pg.is_err() {
+	println!("alloc failed");
+	proc.trapframe().a0 = 2;
+	return;
+    }
+    let buf = unsafe {
+	&mut (&mut *pg.unwrap())[..len]
+    };
+    
+    match proc.pagetable().copy_in(buf, img_ptr) {
+	Ok(()) => {
+	    match spawn(buf) {
+		Ok(pi) => {
+		    println!("user proc spawned a process");
+		    PROCESS_TABLE[pi].get().process_status = ProcessStatus::Runnable;
+		    proc.trapframe().a0 = 0;
+		},
+		Err(_) => {
+		    println!("spawn failed");
+		    proc.trapframe().a0 = 3;
+		}
+	    }
+	},
+	Err(msg) => {
+	    println!("copy_in failed in syscall: {}", msg);
+	    proc.trapframe().a0 = 4;
+	}
     }
 }
