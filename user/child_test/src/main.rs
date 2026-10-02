@@ -1,9 +1,8 @@
 #![no_std]
 #![no_main]
 
-use shared::main;
-use shared::sys::printstr;
+use shared::{main, println};
 
 main! {
-    printstr("I'm a child yo!");
+    println!("i'm a child!");
 }

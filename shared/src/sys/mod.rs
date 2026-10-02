@@ -10,6 +10,15 @@ pub const SYS_PRINTSTR: usize = 1;
 /// Uses the image pointer and the size in bytes.
 pub const SYS_SPAWN: usize = 2;
 
+/// Frees an exited child process. Accepts a usize-pointer to the
+/// exit code in a0. Returns the success value (0 = success, 1 = failure)
+/// in a0.
+///
+/// Note that this system call may fail even if a zombie process
+/// exists in the process table. The callee must ensure that
+/// 0 is received for each child process.
+pub const SYS_REAP: usize = 3;
+
 /// Prints a string to UART.
 pub fn printstr(msg: &str) {
     unsafe {
@@ -30,9 +39,42 @@ pub fn exit(code: usize) -> ! {
 }
 
 /// Spanws a process from the file image in memory.
-pub fn spawn_mem(img: &[u8]) {
+pub fn spawn_mem(img: &[u8]) -> Result<(), &'static str> {
+    let val;
     unsafe {
-        let _ = syscall!(SYS_SPAWN, img.as_ptr() as usize, img.len());
+        val = syscall!(SYS_SPAWN, img.as_ptr() as usize, img.len());
+    }
+    match val {
+        0 => {
+            return Ok(());
+        }
+        1 => {
+            return Err("spawn_mem: image too large");
+        }
+        2 => {
+            return Err("spawn_mem: system: memory allocation failed");
+        }
+        3 => {
+            return Err("spawn_mem: process couldn't spawn");
+        }
+        4 => {
+            return Err("spawn_mem: couldn't copy_in user memory");
+        }
+        _ => {
+            panic!("spawn_mem: unknown error")
+        }
+    }
+}
+
+/// Loops until reaping 1 child process, returning its exit code.
+pub fn reap_proc() -> usize {
+    let mut ret = usize::MAX;
+    loop {
+        let success = unsafe { syscall!(SYS_REAP, &mut ret) };
+
+        if success == 0 {
+            return ret;
+        }
     }
 }
 

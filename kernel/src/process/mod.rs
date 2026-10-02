@@ -9,6 +9,7 @@ use crate::process::ProcessStatus::{Unused, Used};
 use crate::trap::usertrap::{prepare_user_return, trampoline, userret};
 use core::cmp::PartialEq;
 use core::ptr::write_bytes;
+use shared::mem::AlignedBuffer;
 
 pub mod cpu;
 pub mod elf;
@@ -170,6 +171,8 @@ pub struct Process {
     pub trapframe: Option<Handle<Trapframe>>,
     pub pagetable: Option<Handle<Pagetable>>,
     pub context: Context,
+    /// PID of its parent
+    pub parent: usize,
 }
 
 impl Process {
@@ -279,6 +282,7 @@ impl Process {
             trapframe: None,
             pagetable: None,
             context: Context::empty(),
+            parent: 1,
         }
     }
 
@@ -319,8 +323,24 @@ pub fn user_return() -> ! {
 /// Spawns a process given a byte buffer representing an ELF.
 /// Returns the process' index in the process table.
 pub fn spawn(img: &[u8]) -> KResult<usize> {
+    spawn_from_image(img.len(), |offset, dst| {
+        let end = offset
+            .checked_add(dst.len())
+            .ok_or("spawn: image offset overflow")?;
+        let src = img.get(offset..end).ok_or("spawn: image read past end")?;
+        dst.copy_from_slice(src);
+        Ok(())
+    })
+}
+
+/// Spawns a process from an ELF image whose bytes can be read by file offset.
+/// The reader must fill the entire destination slice on success.
+pub fn spawn_from_image(
+    img_len: usize,
+    mut read_at: impl FnMut(usize, &mut [u8]) -> KResult<()>,
+) -> KResult<usize> {
     let idx = Process::alloc()?;
-    match elf_to_proc(img, idx) {
+    match elf_to_proc(img_len, &mut read_at, idx) {
         Ok(_) => return Ok(idx),
         Err(msg) => {
             let mut proc = PROCESS_TABLE[idx].get();
@@ -330,27 +350,49 @@ pub fn spawn(img: &[u8]) -> KResult<usize> {
     }
 }
 
-fn elf_to_proc(img: &[u8], proc_idx: usize) -> KResult<()> {
-    let hdr = ElfHeader::from_bytes(img)?;
-    hdr.valid()?;
+fn read_image_at(
+    img_len: usize,
+    read_at: &mut impl FnMut(usize, &mut [u8]) -> KResult<()>,
+    offset: usize,
+    dst: &mut [u8],
+) -> KResult<()> {
+    let end = offset
+        .checked_add(dst.len())
+        .ok_or("spawn: image offset overflow")?;
+    if end > img_len {
+        return Err("spawn: image read past end");
+    }
+    read_at(offset, dst)
+}
 
-    let ph_buf = img.get(
-        hdr.phoff
-            ..(hdr
-                .phoff
-                .checked_add(
-                    (hdr.phnum as usize)
-                        .checked_mul(size_of::<ElfProgramHeader>())
-                        .ok_or("spawn elf: ph overflow")?,
-                )
-                .ok_or("spawn elf: pht overflow")?),
-    );
-    let pht = ElfProgramHeader::into_slice(ph_buf.ok_or("elf: malformed program header")?)?;
+fn elf_to_proc(
+    img_len: usize,
+    read_at: &mut impl FnMut(usize, &mut [u8]) -> KResult<()>,
+    proc_idx: usize,
+) -> KResult<()> {
+    let mut hdr_buf = AlignedBuffer::<{ size_of::<ElfHeader>() }>::new_zeroed();
+    read_image_at(img_len, read_at, 0, hdr_buf.as_mut())?;
+    let hdr = ElfHeader::from_bytes(hdr_buf.as_slice())?;
+    hdr.valid()?;
+    if hdr.phentsize as usize != size_of::<ElfProgramHeader>() {
+        return Err("spawn elf: invalid program header size");
+    }
 
     let mut proc = PROCESS_TABLE[proc_idx].get();
 
     // allocate and map segments (tracking proc size)
-    for eph in pht {
+    for ph_idx in 0..hdr.phnum as usize {
+        let ph_offset = hdr
+            .phoff
+            .checked_add(
+                ph_idx
+                    .checked_mul(size_of::<ElfProgramHeader>())
+                    .ok_or("spawn elf: ph overflow")?,
+            )
+            .ok_or("spawn elf: ph overflow")?;
+        let mut ph_buf = AlignedBuffer::<{ size_of::<ElfProgramHeader>() }>::new_zeroed();
+        read_image_at(img_len, read_at, ph_offset, ph_buf.as_mut())?;
+        let eph = ElfProgramHeader::from_bytes(ph_buf.as_slice())?;
         if eph.kind != 1 {
             continue;
         }
@@ -397,17 +439,13 @@ fn elf_to_proc(img: &[u8], proc_idx: usize) -> KResult<()> {
                     .offset
                     .checked_add(file_bytes_copied)
                     .ok_or("spawn elf: overflow")?;
-                if off.checked_add(count).ok_or("spawn elf: overflow")? > img.len() {
-                    return Err("spawn elf: cannot copy bytes past the file end");
-                }
-                let img_src = &img[off..off + count];
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        img_src.as_ptr(),
-                        (dp as *mut u8).add(v_page_off),
-                        count,
-                    );
-                }
+                let page = unsafe { &mut *dp };
+                read_image_at(
+                    img_len,
+                    read_at,
+                    off,
+                    &mut page[v_page_off..v_page_off + count],
+                )?;
                 file_bytes_copied += count;
                 bytes_needed -= count;
             }

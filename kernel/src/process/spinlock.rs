@@ -1,4 +1,3 @@
-
 use crate::process::cpu::Cpu;
 use core::cell::UnsafeCell;
 use core::hint;
