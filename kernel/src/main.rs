@@ -5,6 +5,7 @@ pub mod boot;
 pub mod io;
 pub mod klib;
 pub mod memory;
+pub mod obj;
 pub mod process;
 pub mod trap;
 
@@ -16,6 +17,7 @@ use crate::arch::riscv::r_tp;
 use crate::klib::AlignedBuffer;
 use crate::memory::kalloc::init_mem_pages;
 use crate::memory::virtual_mem::{kvm_init, kvm_init_hart};
+use crate::obj::ramfs;
 use crate::process::spinlock::SpinCell;
 use crate::process::{spawn, ProcessStatus, PROCESS_TABLE};
 use crate::trap::kerneltrap::kernel_trap_handler_install;
@@ -43,6 +45,9 @@ pub extern "C" fn main() -> ! {
         kvm_init().unwrap();
         kvm_init_hart();
         kernel_trap_handler_install();
+
+        ramfs::init().expect("failed to initialize ramfs");
+        println!("ramfs: initialized root directory");
 
         static INIT_IMG: AlignedBuffer<
             { include_bytes!("../../target/riscv64gc-unknown-none-elf/release/init").len() },

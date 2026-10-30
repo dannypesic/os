@@ -19,7 +19,7 @@ pub unsafe fn scheduler() -> ! {
                 if (*proc).process_status == ProcessStatus::Runnable {
                     (*proc).process_status = ProcessStatus::Running;
 
-                    println!("IM BOUTA SRET {}, proc {}", r_tp(), (*proc).pid);
+                    println!("SRET {}, proc {}", r_tp(), (*proc).pid);
 
                     (*cpu).sched_idx = (idx + 1) % NUM_PROC; // the next process after this one to avoid a hang
                     (*cpu).proc_idx = Some(idx);
