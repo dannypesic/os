@@ -4,11 +4,16 @@ use crate::arch::riscv::{
     w_tp,
 };
 use crate::boot::TIMER_INTR_RATE;
+use crate::memory::PAGE_SIZE;
 use crate::process::NUM_CPU;
 use core::arch::asm;
 
+#[repr(C, align(4096))]
+pub struct KernelStack([u8; PAGE_SIZE]);
+
 #[unsafe(no_mangle)]
-pub static mut KERNEL_STACK_BASE: [u8; 4096 * NUM_CPU] = [0; 4096 * NUM_CPU];
+pub static mut KERNEL_STACK_BASE: [KernelStack; NUM_CPU] =
+    [const { KernelStack([0; PAGE_SIZE]) }; NUM_CPU];
 
 /// Early boot sequence. Grants permissions from `M` to `S` then jumps to `main()`.
 #[unsafe(no_mangle)]

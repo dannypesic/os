@@ -2,6 +2,7 @@
 
 pub mod io;
 pub mod mem;
+pub mod obj;
 pub mod sys;
 
 use core::arch::global_asm;

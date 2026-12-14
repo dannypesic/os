@@ -143,16 +143,17 @@ impl Pagetable {
         Ok(())
     }
 
-    /// Finds the physical address corresponding to a Pagetable virtual address.
-    pub fn walk_addr(&mut self, virt_addr: usize) -> KResult<usize> {
+    /// Translate one user page for the requested copy direction.
+    fn walk_addr(&mut self, virt_addr: usize, access: usize) -> KResult<usize> {
         let pte = self.walk(virt_addr, false)?;
 
         unsafe {
             if !(*pte).is_valid() {
                 return Err("attempted walk_addr to invalid address");
             }
-            if (*pte).value & PTE_U == 0 {
-                return Err("walk_addr: address must be user accessible");
+            let required = PTE_U | access;
+            if (*pte).value & required != required {
+                return Err("walk_addr: insufficient user page permissions");
             }
 
             let page_base = (*pte).to_phys_addr();
@@ -166,7 +167,7 @@ impl Pagetable {
         let mut copied = 0;
         while copied < src.len() {
             let va_base = dst_va & !(PAGE_SIZE - 1);
-            let pa_base = self.walk_addr(va_base)?;
+            let pa_base = self.walk_addr(va_base, PTE_R | PTE_W)?;
 
             let offset = dst_va - va_base;
             let n = core::cmp::min(PAGE_SIZE - offset, src.len() - copied);
@@ -189,7 +190,7 @@ impl Pagetable {
         let mut copied = 0;
         while copied < dst.len() {
             let va_base = src_va & !(PAGE_SIZE - 1);
-            let pa_base = self.walk_addr(va_base)?;
+            let pa_base = self.walk_addr(va_base, PTE_R)?;
 
             let offset = src_va - va_base;
             let n = core::cmp::min(PAGE_SIZE - offset, dst.len() - copied);

@@ -9,7 +9,7 @@ pub unsafe fn scheduler() -> ! {
     let cpu = Cpu::get_current_cpu();
     let mut idx = unsafe { (*cpu).sched_idx };
 
-    println!("those who schedule their rs (hart {})", r_tp());
+    println!("scheduler running on hart {}", r_tp());
 
     loop {
         let proc_cell = &PROCESS_TABLE[idx];

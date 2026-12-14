@@ -116,7 +116,7 @@ impl FileSystem for Ramfs {
     }
 
     fn put_inode(&mut self, inode: &mut Inode) -> KResult<()> {
-        self.release_inode(inode, None)
+        self.release_inode(inode)
     }
 
     fn kind(&self, inode: &Inode) -> KResult<InodeKind> {
@@ -136,6 +136,52 @@ impl FileSystem for Ramfs {
             return Err("ramfs: write: inode is not an ordinary file");
         }
         self.write_data(inode, offset, buf)
+    }
+
+    fn len(&self, inode: &Inode) -> KResult<usize> {
+        if self.kind(inode)? != InodeKind::File {
+            return Err("ramfs: expected file");
+        }
+        Ok(self.get_inode(inode.inum)?.eof)
+    }
+
+    fn truncate(&mut self, inode: &Inode, len: usize) -> KResult<()> {
+        let old = self.len(inode)?;
+        if len > Self::BLOCK_SIZE / size_of::<usize>() * Self::BLOCK_SIZE {
+            return Err("ramfs: file too large");
+        }
+        let mut ind = self.get_inode(inode.inum)?;
+        if len < old && ind.dbp != 0 {
+            let mut page = RamfsPage::new()?;
+            self.read_raw(ind.dbp, page.data.as_mut())?;
+            let blocks = page.data.as_usize_mut();
+            // Clear the retained tail so growing again cannot reveal old data.
+            let tail = len % Self::BLOCK_SIZE;
+            if tail != 0 {
+                let addr = blocks[len / Self::BLOCK_SIZE];
+                if addr != 0 {
+                    self.data
+                        .get_mut(addr..)
+                        .and_then(|b| b.get_mut(tail..Self::BLOCK_SIZE))
+                        .ok_or("ramfs: invalid block")?
+                        .fill(0);
+                }
+            }
+            for i in len.div_ceil(Self::BLOCK_SIZE)..blocks.len() {
+                if blocks[i] != 0 {
+                    self.write_raw(ind.dbp + i * size_of::<usize>(), &0usize.to_ne_bytes())?;
+                    self.free_data_block(blocks[i])?;
+                }
+            }
+            if len == 0 {
+                let dbp = core::mem::take(&mut ind.dbp);
+                ind.eof = 0;
+                self.set_inode(inode.inum, &ind)?;
+                self.free_data_block(dbp)?;
+            }
+        }
+        ind.eof = len;
+        self.set_inode(inode.inum, &ind)
     }
 
     fn alloc_inode(&mut self, kind: InodeKind) -> KResult<Inode> {
@@ -199,10 +245,7 @@ impl FileSystem for Ramfs {
         check_name(name)?;
         match self.find_entry(dir, name)? {
             Some((_, entry)) => {
-                let ind = self.get_inode(entry.inum)?;
-                if ind.links != 1 || self.pending_free[entry.inum] {
-                    return Err("ramfs: lookup: invalid directory link");
-                }
+                self.linked_inode(entry.inum)?;
                 Ok(Some(self.acquire_inode(entry.inum)?))
             }
             None => Ok(None),
@@ -256,13 +299,6 @@ impl FileSystem for Ramfs {
                 return Err("ramfs: unlink: invalid directory link");
             }
             self.check_empty_directory(&inode)?;
-            // Reserve reclamation scratch space before removing the name, so
-            // an allocation failure cannot strand our last inode reference.
-            let page = if self.ref_counts[inode.inum] == 1 && ind.dbp != 0 {
-                Some(RamfsPage::new()?)
-            } else {
-                None
-            };
             ind.links = 0;
             self.set_inode(inode.inum, &ind)?;
             let empty = DirEntry {
@@ -275,10 +311,10 @@ impl FileSystem for Ramfs {
                 return Err(err);
             }
             self.pending_free[inode.inum] = true;
-            Ok(page)
+            Ok(())
         })();
         match result {
-            Ok(page) => self.release_inode(&mut inode, page),
+            Ok(()) => self.put_inode(&mut inode),
             Err(err) => {
                 self.put_inode(&mut inode)?;
                 Err(err)
@@ -286,7 +322,25 @@ impl FileSystem for Ramfs {
         }
     }
 
-    fn read_dir(&self, dir: &Inode, cursor: &mut usize) -> KResult<Option<DirEntry>> {
+    fn read_dir(&self, dir: &Inode, cursor: &mut usize) -> KResult<Option<(DirEntry, InodeKind)>> {
+        let Some(entry) = self.next_entry(dir, cursor)? else {
+            return Ok(None);
+        };
+        let kind = self.linked_inode(entry.inum)?.kind()?;
+        Ok(Some((entry, kind)))
+    }
+}
+
+impl Ramfs {
+    fn linked_inode(&self, inum: usize) -> KResult<RamfsInode> {
+        let ind = self.get_inode(inum)?;
+        if ind.links != 1 || self.pending_free[inum] {
+            return Err("ramfs: invalid directory link");
+        }
+        Ok(ind)
+    }
+
+    fn next_entry(&self, dir: &Inode, cursor: &mut usize) -> KResult<Option<DirEntry>> {
         let eof = self.check_directory(dir)?;
         if *cursor > eof || *cursor % size_of::<DirEntry>() != 0 {
             return Err("ramfs: read_dir: invalid cursor");
@@ -301,9 +355,7 @@ impl FileSystem for Ramfs {
         }
         Ok(None)
     }
-}
 
-impl Ramfs {
     fn check_directory(&self, dir: &Inode) -> KResult<usize> {
         self.check_inode_ref(dir)?;
         let ind = self.get_inode(dir.inum)?;
@@ -328,7 +380,7 @@ impl Ramfs {
     fn check_empty_directory(&self, inode: &Inode) -> KResult<()> {
         if self.kind(inode)? == InodeKind::Directory {
             let mut cursor = 0;
-            if self.read_dir(inode, &mut cursor)?.is_some() {
+            if self.next_entry(inode, &mut cursor)?.is_some() {
                 return Err("ramfs: directory is not empty");
             }
         }
@@ -363,7 +415,7 @@ impl Ramfs {
 
     fn find_entry(&self, dir: &Inode, name: &[u8]) -> KResult<Option<(usize, DirEntry)>> {
         let mut cursor = 0;
-        while let Some(entry) = self.read_dir(dir, &mut cursor)? {
+        while let Some(entry) = self.next_entry(dir, &mut cursor)? {
             if entry.name() == name {
                 return Ok(Some((cursor - size_of::<DirEntry>(), entry)));
             }
@@ -371,14 +423,14 @@ impl Ramfs {
         Ok(None)
     }
 
-    fn release_inode(&mut self, inode: &mut Inode, page: Option<Handle<RamfsPage>>) -> KResult<()> {
+    fn release_inode(&mut self, inode: &mut Inode) -> KResult<()> {
         self.check_inode_ref(inode)?;
         let count = self.ref_counts[inode.inum]
             .checked_sub(1)
             .ok_or("ramfs: put_inode: reference count underflow")?;
         if count == 0 && self.pending_free[inode.inum] {
             // Keep the last reference alive if reclamation fails.
-            self.reclaim_inode(inode, page)?;
+            self.reclaim_inode(inode)?;
             self.pending_free[inode.inum] = false;
         }
         self.ref_counts[inode.inum] = count;
@@ -399,6 +451,10 @@ impl Ramfs {
             return Err("ramfs: read: outside of valid region");
         }
 
+        if ind.dbp == 0 {
+            buf[..count].fill(0);
+            return Ok(count);
+        }
         let mut pg = RamfsPage::new()?;
         self.read_raw(ind.dbp, pg.data.as_mut())?;
         let blocks = pg.data.as_usize();
@@ -425,6 +481,23 @@ impl Ramfs {
         Ok(copied)
     }
 
+    // Publish a new pointer block only after the first data block exists.
+    // The caller releases that data block if this fails.
+    fn store_pointers(&mut self, ind: &mut RamfsInode, page: &RamfsPage) -> KResult<()> {
+        if ind.dbp != 0 {
+            return self.write_raw(ind.dbp, page.data.as_slice());
+        }
+        ind.dbp = self.alloc_data_block()?;
+        if let Err(err) = self
+            .write_raw(ind.dbp, page.data.as_slice())
+            .and_then(|()| self.set_inode(ind.inum, ind))
+        {
+            self.free_data_block(ind.dbp)?;
+            return Err(err);
+        }
+        Ok(())
+    }
+
     fn write_data(&mut self, inode: &Inode, offset: usize, buf: &[u8]) -> KResult<usize> {
         self.check_inode_ref(inode)?;
         let mut ind = self.get_inode(inode.inum)?;
@@ -439,13 +512,7 @@ impl Ramfs {
 
         let mut pg = RamfsPage::new()?;
         let zeros = RamfsPage::new()?;
-        if ind.dbp == 0 {
-            ind.dbp = self.alloc_zeroed_block(&zeros)?;
-            if let Err(msg) = self.set_inode(inode.inum, &ind) {
-                self.free_data_block(ind.dbp)?;
-                return Err(msg);
-            }
-        } else {
+        if ind.dbp != 0 {
             self.read_raw(ind.dbp, pg.data.as_mut())?;
         }
 
@@ -479,7 +546,7 @@ impl Ramfs {
                     Err(err) => return Err(err),
                 };
                 pg.data.as_usize_mut()[block] = addr;
-                if let Err(err) = self.write_raw(ind.dbp, pg.data.as_slice()) {
+                if let Err(err) = self.store_pointers(&mut ind, &pg) {
                     self.free_data_block(addr)?;
                     return Err(err);
                 }
@@ -560,13 +627,13 @@ impl Ramfs {
     }
 
     // Called only when releasing the last reference to an unlinked inode.
-    fn reclaim_inode(&mut self, inode: &Inode, page: Option<Handle<RamfsPage>>) -> KResult<()> {
+    fn reclaim_inode(&mut self, inode: &Inode) -> KResult<()> {
         if inode.inum <= Ramfs::ROOT_INUM || inode.inum >= Ramfs::INODE_COUNT {
             return Err("ramfs: free_inode: reserved or invalid inode number");
         }
         let mut buf = AlignedBuffer::<{ size_of::<RamDiskSuperBlock>() }>::new_zeroed();
         self.read_raw(Ramfs::SUPERBLOCK_IDX, buf.as_mut())?;
-        let sb = RamDiskSuperBlock::from_bytes(buf.as_slice())?;
+        let sb = RamDiskSuperBlock::from_bytes_mut(buf.as_mut())?;
 
         let mut bitmap_buf = [0u8; Ramfs::INODE_COUNT / 8];
         self.read_raw(sb.inode_bitmap, &mut bitmap_buf)?;
@@ -583,23 +650,26 @@ impl Ramfs {
         let bitmap_offset = sb.inode_bitmap;
         *byte &= !mask;
 
-        let mut ind = self.get_inode(inode.inum)?;
+        let ind = self.get_inode(inode.inum)?;
         if ind.links != 0 {
             return Err("ramfs: free_inode: inode still has a directory link");
         }
         if ind.dbp != 0 {
-            let mut pg = match page {
-                Some(page) => page,
-                None => RamfsPage::new()?,
-            };
-            self.read_raw(ind.dbp, pg.data.as_mut())?;
+            // Closing the last handle must also work under memory pressure.
+            let pointers = self
+                .data
+                .get(ind.dbp..)
+                .and_then(|b| b.get(..Self::BLOCK_SIZE))
+                .ok_or("ramfs: invalid block table")?
+                .chunks_exact(size_of::<usize>())
+                .map(|b| usize::from_ne_bytes(b.try_into().unwrap()));
             let mut block_bitmap = [0u8; Ramfs::BLOCK_COUNT / 8];
             self.read_raw(sb.block_bitmap, &mut block_bitmap)?;
 
             // Validate every owned block before freeing anything. Clearing this
             // local bitmap also detects duplicate pointers, including dbp itself.
             let mut free_block_count = sb.free_block_count;
-            for addr in core::iter::once(ind.dbp).chain(pg.data.as_usize().iter().copied()) {
+            for addr in core::iter::once(ind.dbp).chain(pointers) {
                 if addr == 0 {
                     continue;
                 }
@@ -629,20 +699,9 @@ impl Ramfs {
                     .ok_or("ramfs: free_inode: inconsistent free block count")?;
             }
 
-            // Scan the entire page: a failed write can leave blocks past EOF.
-            for i in 0..pg.data.as_usize().len() {
-                let addr = pg.data.as_usize()[i];
-                if addr != 0 {
-                    pg.data.as_usize_mut()[i] = 0;
-                    self.write_raw(ind.dbp, pg.data.as_slice())?;
-                    self.free_data_block(addr)?;
-                }
-            }
-            let dbp = ind.dbp;
-            ind.dbp = 0;
-            ind.eof = 0;
-            self.set_inode(inode.inum, &ind)?;
-            self.free_data_block(dbp)?;
+            // Commit the validated bitmap once, including the pointer block.
+            sb.free_block_count = free_block_count;
+            self.write_raw(sb.block_bitmap, &block_bitmap)?;
         }
 
         self.set_inode(
@@ -656,10 +715,6 @@ impl Ramfs {
                 links: 0,
             },
         )?;
-        // block reclamation changed free_block_count; do not overwrite it with
-        // the superblock snapshot from before the blocks were freed.
-        self.read_raw(Ramfs::SUPERBLOCK_IDX, buf.as_mut())?;
-        let sb = RamDiskSuperBlock::from_bytes_mut(buf.as_mut())?;
         sb.free_inode_count = free_inode_count;
         self.write_raw(bitmap_offset, &bitmap_buf)?;
         self.write_raw(Ramfs::SUPERBLOCK_IDX, buf.as_slice())?;

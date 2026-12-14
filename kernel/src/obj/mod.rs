@@ -4,6 +4,7 @@ use crate::process::spinlock::SpinCell;
 use self::ramfs::Ramfs;
 
 pub mod ramfs;
+pub mod syscall;
 
 /// The boot filesystem. Initialized by hart 0 before the scheduler starts.
 pub static RAMFS: SpinCell<Option<Ramfs>> = SpinCell::new(None);
@@ -15,7 +16,7 @@ pub enum InodeKind {
     External { type_id: usize },
 }
 
-pub const DIR_NAME_LEN: usize = 56;
+pub const DIR_NAME_LEN: usize = shared::obj::dir::NAME_LEN;
 
 /// A directory slot. An inode number of zero marks an unused slot.
 #[derive(Clone)]
@@ -81,6 +82,9 @@ pub trait FileSystem {
     /// of bytes successfully written.
     fn write(&mut self, inode: &Inode, offset: usize, buf: &[u8]) -> KResult<usize>;
 
+    fn len(&self, inode: &Inode) -> KResult<usize>;
+    fn truncate(&mut self, inode: &Inode, len: usize) -> KResult<()>;
+
     /// Allocates an empty inode and returns its first reference.
     fn alloc_inode(&mut self, kind: InodeKind) -> KResult<Inode>;
 
@@ -98,9 +102,9 @@ pub trait FileSystem {
     /// Removes a name. Open references remain usable until their last put.
     fn unlink(&mut self, dir: &Inode, name: &[u8]) -> KResult<()>;
 
-    /// Lists the next occupied slot. Start cursor at zero; it advances in bytes.
+    /// Lists the next occupied slot and its inode kind. Start cursor at zero; it advances in bytes.
     /// Entries describe names and do not acquire inode references.
-    fn read_dir(&self, dir: &Inode, cursor: &mut usize) -> KResult<Option<DirEntry>>;
+    fn read_dir(&self, dir: &Inode, cursor: &mut usize) -> KResult<Option<(DirEntry, InodeKind)>>;
 
     /// Resolves an absolute byte-string path. Repeated slashes are accepted;
     /// a trailing slash requires a directory. Dot components are unsupported.

@@ -173,6 +173,7 @@ pub struct Process {
     pub context: Context,
     /// PID of its parent
     pub parent: usize,
+    pub objects: crate::obj::syscall::Handles,
 }
 
 impl Process {
@@ -283,6 +284,7 @@ impl Process {
             pagetable: None,
             context: Context::empty(),
             parent: 1,
+            objects: crate::obj::syscall::Handles::new(),
         }
     }
 

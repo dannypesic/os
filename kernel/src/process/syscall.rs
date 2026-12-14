@@ -10,6 +10,7 @@ pub fn syscall() {
     let num = proc.trapframe().a7;
     drop(proc);
     match num {
+        sys::SYS_OBJ_OPEN | sys::SYS_OBJ_CALL | sys::SYS_OBJ_CLOSE => crate::obj::syscall::run(),
         sys::SYS_EXIT => {
             proc_exit();
         }
@@ -36,6 +37,7 @@ fn proc_exit() {
             panic!("init attempted to exit!");
         }
 
+        (*proc).objects.close_all();
         let proc_idx = (*Cpu::get_current_cpu()).proc_idx.unwrap();
         let pid = (*proc).pid;
 

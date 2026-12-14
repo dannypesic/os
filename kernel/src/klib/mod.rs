@@ -3,7 +3,6 @@ use crate::memory::PAGE_SIZE;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 use core::ptr::{slice_from_raw_parts, write_bytes, NonNull};
-use core::usize;
 
 /// A basic `Result` type for compatibility with `panic!`.
 ///

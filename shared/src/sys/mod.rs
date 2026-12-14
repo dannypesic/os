@@ -147,3 +147,7 @@ macro_rules! syscall {
 	}
     };
 }
+
+pub const SYS_OBJ_OPEN: usize = 4;
+pub const SYS_OBJ_CLOSE: usize = 5;
+pub const SYS_OBJ_CALL: usize = 6;
