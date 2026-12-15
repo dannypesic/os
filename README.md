@@ -1,3 +1,3 @@
-My custom OS (inspired by xv6), currently for RISC-V 64, built in Rust. It features a boot sequence, writing to QEMU UART, virtual memory, multi core scheduling + concurrency safety in the kernel, and new filesystem updates.
+My custom OS (inspired by xv6), currently for RISC-V 64, built in Rust. It features a boot sequence, writing to QEMU UART, virtual memory, multi core scheduling + concurrency safety in the kernel. It has a fully working RAM filesystem and user processes can dynamically register a new file type and turn into a daemon/server to process requests to it.
 
 Install `qemu-system-riscv64` and run with `make qemu`.
