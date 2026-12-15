@@ -3,8 +3,9 @@ use crate::syscall;
 /// todo lf docs
 pub const SYS_EXIT: usize = 0;
 
-/// todo lf docs
+/// Write up to PRINT_CHUNK bytes from userspace without appending a newline.
 pub const SYS_PRINTSTR: usize = 1;
+pub const PRINT_CHUNK: usize = 64;
 
 /// Spawns a new process from a file image in memory.
 /// Uses the image pointer and the size in bytes.
@@ -21,12 +22,10 @@ pub const SYS_REAP: usize = 3;
 
 /// Prints a string to UART.
 pub fn printstr(msg: &str) {
-    unsafe {
-        let _ = syscall!(
-            SYS_PRINTSTR,
-            msg.as_bytes().as_ptr() as usize,
-            msg.as_bytes().len()
-        );
+    for chunk in msg.as_bytes().chunks(PRINT_CHUNK) {
+        unsafe {
+            let _ = syscall!(SYS_PRINTSTR, chunk.as_ptr() as usize, chunk.len());
+        }
     }
 }
 

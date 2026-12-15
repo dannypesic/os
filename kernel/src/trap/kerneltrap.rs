@@ -19,13 +19,12 @@ pub extern "C" fn kerneltrap() {
     match trap_cause(scause) {
         KInterruptType::Timer => {}
         KInterruptType::Device => {
-            println!("Device Interrupt!");
+            println!("kernel: external interrupt");
         }
         KInterruptType::Unknown => {
-            println!("Unknown Interrupt! {}", scause);
+            println!("kernel trap: scause={:#x} sepc={:#x}", scause, r_sepc());
             if scause == 9 {
                 // ecall for testing
-                println!("Let me increment your sepc (you are welcome).");
                 w_sepc(r_sepc() + 4);
             }
         }

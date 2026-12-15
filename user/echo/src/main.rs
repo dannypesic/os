@@ -6,10 +6,13 @@ use shared::{daemon, println};
 
 daemon! {
     Echo, PATH, |req| {
-        open => { Ok(req.header.object) }
+        open => {
+            println!("echo: opened {} for pid {}", PATH, req.header.caller);
+            Ok(req.header.object)
+        }
         close => {
             assert_eq!(req.header.session, req.header.object);
-            println!("echo: closed");
+            println!("echo: session closed");
             Ok(0)
         }
         SUM => {
@@ -20,6 +23,9 @@ daemon! {
             req.write(req.input)?;
             Ok(req.input.len())
         }
-        STOP => { shared::sys::exit(0) }
+        STOP => {
+            println!("echo: shutting down");
+            shared::sys::exit(0)
+        }
     }
 }

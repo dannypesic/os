@@ -9,7 +9,7 @@ pub unsafe fn scheduler() -> ! {
     let cpu = Cpu::get_current_cpu();
     let mut idx = unsafe { (*cpu).sched_idx };
 
-    println!("scheduler running on hart {}", r_tp());
+    println!("scheduler: hart {} online", r_tp());
 
     loop {
         let proc_cell = &PROCESS_TABLE[idx];
@@ -21,8 +21,6 @@ pub unsafe fn scheduler() -> ! {
                         && crate::obj::packet::ready(idx, (*proc).pid))
                 {
                     (*proc).process_status = ProcessStatus::Running;
-
-                    println!("SRET {}, proc {}", r_tp(), (*proc).pid);
 
                     (*cpu).sched_idx = (idx + 1) % NUM_PROC; // the next process after this one to avoid a hang
                     (*cpu).proc_idx = Some(idx);

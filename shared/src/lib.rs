@@ -14,8 +14,7 @@ macro_rules! main {
     ($($body:tt)*) => {
 	#[panic_handler]
 	fn __user_panic(info: &core::panic::PanicInfo) -> ! {
-	    $crate::io::_print(format_args!("User process panicked!"));
-	    $crate::io::_print(format_args!("{}", info.message()));
+	    $crate::io::_print(format_args!("user panic: {}\n", info.message()));
 	    unsafe {
 		$crate::sys::exit(101);
 	    }

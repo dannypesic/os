@@ -37,17 +37,16 @@ global_asm!(include_str!("process/context_switch.S"));
 pub extern "C" fn main() -> ! {
     static MAIN_STARTED: SpinCell<bool> = SpinCell::new(false);
 
-    // spacing for visibility
-    println!("");
-
     if r_tp() == 0 {
+	println!("\n");
+        println!("Booting kernel...");
         init_mem_pages();
         kvm_init().unwrap();
         kvm_init_hart();
         kernel_trap_handler_install();
 
         ramfs::init().expect("failed to initialize ramfs");
-        println!("ramfs: initialized root directory");
+        println!("ramfs: mounted root");
 
         static INIT_IMG: AlignedBuffer<
             { include_bytes!("../../target/riscv64gc-unknown-none-elf/release/init").len() },

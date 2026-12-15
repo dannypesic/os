@@ -4,5 +4,5 @@
 use shared::{main, println};
 
 main! {
-    println!("i'm a child!");
+    println!("child: running in userspace");
 }

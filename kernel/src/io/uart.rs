@@ -9,7 +9,7 @@ pub static UART: SpinCell<Uart> = SpinCell::new(Uart);
 
 pub const UART0: usize = 0x1000_0000;
 
-const THR: usize = 0; // Transmit Holding Register: write a byte here to send i22t
+const THR: usize = 0; // Transmit Holding Register: write a byte here to send it
 const LSR: usize = 5; // Line Status Register: tells us when the UART is ready
 const LSR_TX_IDLE: u8 = 1 << 5; // LSR bit 5: transmit holding register is empty
 
@@ -26,13 +26,17 @@ impl Uart {
             core::ptr::write_volatile(reg(THR), c);
         }
     }
+
+    pub fn write_bytes(&self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.putchar(byte);
+        }
+    }
 }
 
 impl fmt::Write for Uart {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        for b in s.bytes() {
-            self.putchar(b);
-        }
+        self.write_bytes(s.as_bytes());
         Ok(())
     }
 }

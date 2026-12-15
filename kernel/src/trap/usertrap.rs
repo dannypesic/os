@@ -47,14 +47,12 @@ pub fn user_trap() -> usize {
         8 => {
             {
                 let mut proc = Process::current().get();
-                println!("user trap syscall");
                 proc.trapframe().epc += 4; // increment past ecall
             }
             syscall()
         }
         0x8000000000000005 => {
             w_stimecmp(r_time() + crate::boot::TIMER_INTR_RATE);
-            println!("tint");
             let proc_cell = Process::current();
 
             unsafe {
@@ -69,7 +67,7 @@ pub fn user_trap() -> usize {
         }
         _ => {
             // todo
-            println!("user trap that wasn't a syscall");
+            println!("user trap: scause={:#x} sepc={:#x}", scause, r_sepc());
         }
     }
 

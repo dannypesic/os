@@ -1,3 +1,4 @@
+use crate::io::uart::UART;
 use crate::println;
 use crate::process::cpu::Cpu;
 use crate::process::{context_switch, spawn_from_image, Process, ProcessStatus, PROCESS_TABLE};
@@ -24,7 +25,7 @@ pub fn syscall() {
             reap();
         }
         _ => {
-            println!("Unknown syscall: {}", num);
+            println!("kernel: unknown syscall {}", num);
         }
     }
 }
@@ -59,11 +60,6 @@ fn proc_exit() {
 
         let proc = proc_cell.manually_acquire();
         (*proc).process_status = ProcessStatus::Exited((*proc).trapframe().a0);
-        println!(
-            "{} exiting with code {}",
-            (*proc).pid,
-            (*proc).trapframe().a0
-        );
         context_switch(
             &raw mut (*proc).context,
             &raw const (*Cpu::get_current_cpu()).context,
@@ -73,19 +69,14 @@ fn proc_exit() {
 
 /// `shared::sys::SYS_PRINTSTR`
 fn printstr() {
-    const STRLEN: usize = 64;
-
     let mut proc = Process::current().get();
     let user_ptr = proc.trapframe().a0;
-    let mut buf: [u8; STRLEN] = [0; STRLEN];
-    let len = core::cmp::min(proc.trapframe().a1, STRLEN);
+    let mut buf: [u8; sys::PRINT_CHUNK] = [0; sys::PRINT_CHUNK];
+    let len = core::cmp::min(proc.trapframe().a1, sys::PRINT_CHUNK);
     match proc.pagetable().copy_in(&mut buf[..len], user_ptr) {
-        // SAFETY: it's the users fault if this is invalid
-        Ok(()) => unsafe {
-            println!("{}", core::str::from_utf8_unchecked(&buf[..len]));
-        },
+        Ok(()) => UART.get().write_bytes(&buf[..len]),
         Err(msg) => {
-            println!("copy_in failed in syscall: {}", msg);
+            println!("print: {}", msg);
         }
     }
 }
@@ -111,10 +102,10 @@ fn user_spawn() {
 
     match result {
         Ok(pi) => {
-            println!("user proc spawned a process");
             {
                 let mut p = PROCESS_TABLE[pi].get();
                 p.parent = proc.pid;
+                println!("kernel: pid {} spawned pid {}", proc.pid, p.pid);
                 p.process_status = ProcessStatus::Runnable;
             }
             proc.trapframe().a0 = 0;
@@ -140,7 +131,7 @@ fn reap() {
                         match parent_proc.pagetable().copy_out(dst_va, &ret.to_ne_bytes()) {
                             Ok(_) => {
                                 parent_proc.trapframe().a0 = 0;
-                                println!("reaped pid {}", p.pid);
+                                println!("kernel: reaped pid {} (status {})", p.pid, ret);
                                 p.free();
                                 return;
                             }
