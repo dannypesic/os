@@ -151,3 +151,11 @@ macro_rules! syscall {
 pub const SYS_OBJ_OPEN: usize = 4;
 pub const SYS_OBJ_CLOSE: usize = 5;
 pub const SYS_OBJ_CALL: usize = 6;
+
+// Buffered call: handle, op, &args[5], input, input_len, output, capacity.
+// Register: path, path_len, &type_id, major. Receive: &header, input, capacity.
+// Reply: request_id, status, value, output, length. All return (status, value).
+pub const SYS_OBJ_CALL_BUFFERED: usize = 7;
+pub const SYS_DAEMON_REGISTER: usize = 8;
+pub const SYS_DAEMON_RECEIVE: usize = 9;
+pub const SYS_DAEMON_REPLY: usize = 10;

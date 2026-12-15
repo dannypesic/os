@@ -158,6 +158,7 @@ pub enum ProcessStatus {
     Used,
     Runnable,
     Running,
+    WaitingPacket,
     Exited(usize),
 }
 

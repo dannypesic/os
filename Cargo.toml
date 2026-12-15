@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "kernel",
     "shared",
+    "user/echo",
     "user/init",
     "user/child_test",
 ]

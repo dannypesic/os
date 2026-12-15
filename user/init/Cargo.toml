@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 shared = { path = "../../shared" }
+echo = { path = "../echo" }
 
 [[bin]]
 name = "init"

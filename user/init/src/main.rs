@@ -34,6 +34,43 @@ fn test_files() {
     root.unlink("tmp").unwrap();
 }
 
+fn test_packets() {
+    use echo::{ECHO, Echo, PATH, STOP, SUM};
+    static IMAGE: &[u8] = include_bytes!("../../../target/riscv64gc-unknown-none-elf/release/echo");
+    spawn_mem(IMAGE).unwrap();
+    // The child publishes the path when it registers.
+    let server = loop {
+        match open::<Echo>(PATH) {
+            Err(Error::NotFound) => continue,
+            other => break other.unwrap(),
+        }
+    };
+    assert!(matches!(open::<Text>(PATH), Err(Error::InvalidCast)));
+    assert_eq!(server.call(SUM, [1, 2, 3, 4, 5]), Ok(15));
+    assert_eq!(server.call(999, [0; 5]), Err(Error::InvalidOperation));
+    let mut out = [0xaa; 8];
+    assert_eq!(
+        server.call_buffered(ECHO, [0; 5], b"packet", &mut out[..2]),
+        Err(Error::Failed)
+    );
+    assert_eq!(
+        server.call_buffered(ECHO, [0; 5], b"packet", &mut out),
+        Ok(6)
+    );
+    assert_eq!(&out, b"packet\xaa\xaa");
+    static BIG: [u8; shared::obj::daemon::MAX_BYTES + 1] = [7; shared::obj::daemon::MAX_BYTES + 1];
+    assert_eq!(
+        server.call_buffered(ECHO, [0; 5], &BIG, &mut out),
+        Err(Error::Failed)
+    );
+    drop(server);
+    let second = open::<Dir>("/").unwrap().open::<Echo>("echo").unwrap();
+    assert_eq!(second.call(STOP, [0; 5]), Err(Error::UnsupportedType));
+    assert_eq!(reap_proc(), 0);
+    assert!(matches!(open::<Echo>(PATH), Err(Error::UnsupportedType)));
+    println!("packet tests passed");
+}
+
 main! {
     test_files();
     println!("file tests passed");
@@ -44,6 +81,7 @@ main! {
     Err(msg) => { panic!("{}", msg); }
     }
 
+    test_packets();
     println!("lets check this");
     {
     let root = open::<Dir>("/").unwrap();

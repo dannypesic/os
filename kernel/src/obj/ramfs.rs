@@ -857,6 +857,27 @@ impl Ramfs {
             .ok_or("ramfs: inode offset overflow")
     }
 
+    /// Include every allocated external inode, even after unlink until the last put.
+    pub(super) fn external_types<const N: usize>(&self) -> KResult<[bool; N]> {
+        let mut buf = AlignedBuffer::<{ size_of::<RamDiskSuperBlock>() }>::new_zeroed();
+        self.read_raw(Self::SUPERBLOCK_IDX, buf.as_mut())?;
+        let sb = RamDiskSuperBlock::from_bytes(buf.as_slice())?;
+        let mut bitmap = [0; Self::INODE_COUNT / 8];
+        self.read_raw(sb.inode_bitmap, &mut bitmap)?;
+        let mut live = [false; N];
+        for inum in Self::ROOT_INUM + 1..Self::INODE_COUNT {
+            if bitmap[inum / 8] & (1 << (inum % 8)) == 0 {
+                continue;
+            }
+            if let InodeKind::External { type_id } = self.get_inode(inum)?.kind()? {
+                *live
+                    .get_mut(type_id)
+                    .ok_or("ramfs: invalid external type")? = true;
+            }
+        }
+        Ok(live)
+    }
+
     fn get_inode(&self, inum: usize) -> KResult<RamfsInode> {
         let addr = self.inode_offset(inum)?;
         let mut sb_buf = AlignedBuffer::<{ size_of::<RamDiskSuperBlock>() }>::new_zeroed();

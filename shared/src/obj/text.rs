@@ -17,16 +17,16 @@ pub mod op {
 impl Handle<Text> {
     /// Reads at most one page. Zero bytes indicates EOF or an empty buffer.
     pub fn read(&self, off: usize, buf: &mut [u8]) -> Result<usize> {
-        unsafe { self.call(op::READ, [off, buf.as_mut_ptr() as usize, buf.len(), 0, 0]) }
+        unsafe { self.builtin(op::READ, [off, buf.as_mut_ptr() as usize, buf.len(), 0, 0]) }
     }
     /// May return a short write. Advance by the returned byte count.
     pub fn write(&self, off: usize, buf: &[u8]) -> Result<usize> {
-        unsafe { self.call(op::WRITE, [off, buf.as_ptr() as usize, buf.len(), 0, 0]) }
+        unsafe { self.builtin(op::WRITE, [off, buf.as_ptr() as usize, buf.len(), 0, 0]) }
     }
     pub fn len(&self) -> Result<usize> {
-        unsafe { self.call(op::LEN, [0; 5]) }
+        unsafe { self.builtin(op::LEN, [0; 5]) }
     }
     pub fn truncate(&self, len: usize) -> Result<()> {
-        unsafe { self.call(op::TRUNCATE, [len, 0, 0, 0, 0]).map(|_| ()) }
+        unsafe { self.builtin(op::TRUNCATE, [len, 0, 0, 0, 0]).map(|_| ()) }
     }
 }

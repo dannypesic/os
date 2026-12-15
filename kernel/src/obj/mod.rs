@@ -3,6 +3,7 @@ use crate::process::spinlock::SpinCell;
 
 use self::ramfs::Ramfs;
 
+pub mod packet;
 pub mod ramfs;
 pub mod syscall;
 

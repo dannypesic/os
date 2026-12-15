@@ -38,7 +38,8 @@ impl Handle<Dir> {
     /// Start with cursor zero. The kernel returns a padded name and one kind byte.
     pub fn read(&self, cursor: &mut usize) -> Result<Option<Entry>> {
         let mut buf = [0; NAME_LEN + 1];
-        let next = unsafe { self.call(op::READ, [*cursor, buf.as_mut_ptr() as usize, 0, 0, 0])? };
+        let next =
+            unsafe { self.builtin(op::READ, [*cursor, buf.as_mut_ptr() as usize, 0, 0, 0])? };
         if next == 0 {
             return Ok(None);
         }
@@ -58,7 +59,7 @@ impl Handle<Dir> {
     /// Looks up one component relative to this directory.
     pub fn open<T: Object>(&self, name: &str) -> Result<Handle<T>> {
         unsafe {
-            self.call(
+            self.builtin(
                 op::OPEN,
                 [
                     name.as_ptr() as usize,
@@ -73,7 +74,7 @@ impl Handle<Dir> {
     }
 
     fn named(&self, op: usize, name: &str) -> Result<usize> {
-        unsafe { self.call(op, [name.as_ptr() as usize, name.len(), 0, 0, 0]) }
+        unsafe { self.builtin(op, [name.as_ptr() as usize, name.len(), 0, 0, 0]) }
     }
     pub fn create_text(&self, name: &str) -> Result<Handle<Text>> {
         self.named(op::CREATE_TEXT, name).map(Handle::new)

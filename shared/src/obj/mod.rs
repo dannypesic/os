@@ -1,5 +1,6 @@
 use core::marker::PhantomData;
 
+pub mod daemon;
 pub mod dir;
 pub mod text;
 
@@ -71,16 +72,25 @@ unsafe fn request(num: usize, a: usize, b: usize, args: [usize; 5]) -> Result<us
         inlateout("a0") a => status, inlateout("a1") b => value,
         in("a2") args[0], in("a3") args[1], in("a4") args[2],
         in("a5") args[3], in("a6") args[4], in("a7") num);
-    use Error::*;
-    match status {
-        0 => Ok(value),
-        2 => Err(NotFound),
-        3 => Err(InvalidCast),
-        4 => Err(InvalidAbi),
-        5 => Err(UnsupportedType),
-        6 => Err(InvalidHandle),
-        7 => Err(InvalidOperation),
-        _ => Err(Failed),
+    if status == 0 {
+        Ok(value)
+    } else {
+        Err(Error::decode(status))
+    }
+}
+
+impl Error {
+    pub fn decode(code: usize) -> Self {
+        use Error::*;
+        match code {
+            2 => NotFound,
+            3 => InvalidCast,
+            4 => InvalidAbi,
+            5 => UnsupportedType,
+            6 => InvalidHandle,
+            7 => InvalidOperation,
+            _ => Failed,
+        }
     }
 }
 
@@ -92,7 +102,7 @@ impl<T: Object> Handle<T> {
         }
     }
 
-    unsafe fn call(&self, op: usize, args: [usize; 5]) -> Result<usize> {
+    unsafe fn builtin(&self, op: usize, args: [usize; 5]) -> Result<usize> {
         request(SYS_OBJ_CALL, self.raw as usize, op, args)
     }
 }

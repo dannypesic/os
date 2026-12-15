@@ -10,9 +10,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "echo"
+version = "0.1.0"
+dependencies = [
+ "shared",
+]
+
+[[package]]
 name = "init"
 version = "0.1.0"
 dependencies = [
+ "echo",
  "shared",
 ]
 

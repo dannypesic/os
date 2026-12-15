@@ -1,9 +1,11 @@
+use super::packet::{self, Session};
 use super::{FileSystem, Inode, InodeKind, DIR_NAME_LEN, RAMFS};
 use crate::{
     klib::Handle,
     memory::{virtual_mem::Pagetable, PAGE_SIZE},
     process::Process,
 };
+use shared::obj::daemon;
 use shared::{
     obj::{
         dir::{op as dir, Dir, EntryKind},
@@ -17,7 +19,7 @@ use Error::*;
 const LIMIT: usize = 32;
 
 pub struct Handles {
-    slots: [Option<(usize, Inode)>; LIMIT],
+    slots: [Option<(usize, Inode, Option<Session>)>; LIMIT],
     next: usize,
 }
 
@@ -31,32 +33,51 @@ impl Handles {
     fn index(&self, id: usize) -> Result<usize> {
         self.slots
             .iter()
-            .position(|slot| matches!(slot,Some((n,_)) if *n==id))
+            .position(|slot| matches!(slot,Some((n,_,_)) if *n==id))
             .ok_or(InvalidHandle)
     }
     fn close(&mut self, fs: &mut impl FileSystem, i: usize) -> Result<()> {
-        let (_, inode) = self.slots[i].as_mut().ok_or(InvalidHandle)?;
+        let (_, inode, _) = self.slots[i].as_mut().ok_or(InvalidHandle)?;
         fs.put_inode(inode).map_err(|_| Failed)?;
         self.slots[i] = None;
         Ok(())
     }
-    pub fn close_all(&mut self) {
-        let mut mount = RAMFS.get();
-        let fs = mount.as_mut().unwrap();
-        for i in 0..LIMIT {
-            if self.slots[i].is_some() {
-                self.close(fs, i).expect("invalid inode at exit");
-            }
+}
+
+fn close(i: usize, session: Option<Session>) -> Result<usize> {
+    // Keep the inode pinned through CLOSE, even after unlink.
+    if let Some(remote) = session {
+        let _ = packet::exchange(remote, daemon::CLOSE, [0; 8]);
+    }
+    let mut p = Process::current().get();
+    let mut mount = RAMFS.get();
+    p.objects.close(mount.as_mut().ok_or(Failed)?, i)?;
+    Ok(0)
+}
+
+pub fn close_all() {
+    let mut p = Process::current().get();
+    let mut mount = RAMFS.get();
+    let fs = mount.as_mut().unwrap();
+    for i in 0..LIMIT {
+        let Some((_, _, session)) = &p.objects.slots[i] else {
+            continue;
+        };
+        if let Some(remote) = session {
+            packet::notify_exit(p.pid, *remote);
         }
+        p.objects.close(fs, i).expect("invalid inode at exit");
     }
 }
 
 pub fn run() {
+    let args = {
+        let mut p = Process::current().get();
+        let t = p.trapframe();
+        [t.a0, t.a1, t.a2, t.a3, t.a4, t.a5, t.a6, t.a7]
+    };
+    let result = route(args);
     let mut p = Process::current().get();
-    let t = p.trapframe();
-    let args = [t.a0, t.a1, t.a2, t.a3, t.a4, t.a5, t.a6, t.a7];
-    let p = &mut *p;
-    let result = dispatch(&mut p.objects, p.pagetable.as_mut().unwrap(), args);
     let t = p.trapframe();
     (t.a0, t.a1) = match result {
         Ok(value) => (0, value),
@@ -64,10 +85,61 @@ pub fn run() {
     };
 }
 
+fn route(args: [usize; 8]) -> Result<usize> {
+    let num = args[7];
+    if num >= sys::SYS_DAEMON_REGISTER {
+        return packet::daemon(args);
+    }
+    let mut p = Process::current().get();
+    if num != sys::SYS_OBJ_OPEN {
+        let i = p.objects.index(args[0])?;
+        let session = p.objects.slots[i].as_ref().unwrap().2;
+        if num == sys::SYS_OBJ_CLOSE {
+            drop(p);
+            return close(i, session);
+        }
+        if let Some(remote) = session {
+            drop(p);
+            return packet::exchange(remote, daemon::CALL, args);
+        }
+        if num == sys::SYS_OBJ_CALL_BUFFERED {
+            return Err(InvalidOperation);
+        }
+    }
+    let mut opening = None;
+    let id = {
+        let p = &mut *p;
+        dispatch(
+            &mut p.objects,
+            p.pagetable.as_mut().unwrap(),
+            args,
+            &mut opening,
+        )?
+    };
+    drop(p);
+    if let Some((i, mut remote)) = opening {
+        match packet::exchange(remote, daemon::OPEN, [0; 8]) {
+            Ok(token) => {
+                remote.token = token;
+                Process::current().get().objects.slots[i]
+                    .as_mut()
+                    .unwrap()
+                    .2 = Some(remote);
+            }
+            Err(err) => {
+                close(i, None)?;
+                return Err(err);
+            }
+        }
+    }
+    Ok(id)
+}
+
 fn dispatch(
     handles: &mut Handles,
     pt: &mut Pagetable,
     [id, op, a, b, c, d, _, num]: [usize; 8],
+    opening: &mut Option<(usize, Session)>,
 ) -> Result<usize> {
     let mut mount = RAMFS.get();
     let fs = mount.as_mut().ok_or(Failed)?;
@@ -89,14 +161,10 @@ fn dispatch(
         (inode, a, b)
     } else {
         let i = handles.index(id)?;
-        if num == sys::SYS_OBJ_CLOSE {
-            handles.close(fs, i)?;
-            return Ok(0);
-        }
-        let (_, inode) = handles.slots[i].as_ref().unwrap();
+        let (_, inode, _) = handles.slots[i].as_ref().unwrap();
         match fs.kind(inode).map_err(|_| Failed)? {
             InodeKind::File => return file(fs, pt, inode, op, a, b, c),
-            InodeKind::External { .. } => return Err(UnsupportedType), // Future daemon dispatch.
+            InodeKind::External { .. } => return Err(UnsupportedType),
             InodeKind::Directory => {}
         }
         if op == dir::READ {
@@ -147,16 +215,16 @@ fn dispatch(
                 InodeKind::File
             };
             let child = fs.create(inode, name, kind).map_err(|_| Failed)?;
-            handles.slots[slot] = Some((handles.next, child));
+            handles.slots[slot] = Some((handles.next, child, None));
             handles.next = next;
             return Ok(next - 1);
         }
     };
     let result = (|| {
-        let (ty, abi) = match fs.kind(&inode).map_err(|_| Failed)? {
-            InodeKind::File => (Text::TYPE_ID, Text::ABI_MAJOR),
-            InodeKind::Directory => (Dir::TYPE_ID, Dir::ABI_MAJOR),
-            InodeKind::External { .. } => return Err(UnsupportedType),
+        let (ty, abi, owner) = match fs.kind(&inode).map_err(|_| Failed)? {
+            InodeKind::File => (Text::TYPE_ID, Text::ABI_MAJOR, 0),
+            InodeKind::Directory => (Dir::TYPE_ID, Dir::ABI_MAJOR, 0),
+            InodeKind::External { type_id } => packet::binding(type_id)?,
         };
         let mut requested = [0; TYPE_LEN];
         pt.copy_in(&mut requested, type_ptr).map_err(|_| Failed)?;
@@ -172,11 +240,21 @@ fn dispatch(
             .position(Option::is_none)
             .ok_or(Failed)?;
         let next = handles.next.checked_add(1).ok_or(Failed)?;
+        if owner != 0 {
+            *opening = Some((
+                slot,
+                Session {
+                    owner,
+                    object: inode.inum,
+                    token: 0,
+                },
+            ));
+        }
         Ok((slot, next))
     })();
     match result {
         Ok((slot, next)) => {
-            handles.slots[slot] = Some((handles.next, inode));
+            handles.slots[slot] = Some((handles.next, inode, None));
             handles.next = next;
             Ok(next - 1)
         }
